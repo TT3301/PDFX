@@ -54,6 +54,18 @@ struct LibraryView: View {
                 PDFViewerView(url: url)
             }
             .searchable(text: $searchText, prompt: "搜索 PDF")
+            .dropDestination(for: URL.self) { items, _ in
+                var imported = false
+                for url in items {
+                    if (try? DocumentStore.importDocument(from: url)) != nil {
+                        imported = true
+                    }
+                }
+                if imported {
+                    reload()
+                }
+                return imported
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {

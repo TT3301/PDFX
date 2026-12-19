@@ -221,6 +221,10 @@ struct WebDAVBrowserView: View {
 
     var body: some View {
         WebDAVDirectoryView(account: account, href: nil)
+            .navigationDestination(for: WebDAVEntry.self) { entry in
+                WebDAVDirectoryView(account: account, href: entry.href)
+                    .navigationTitle(entry.name)
+            }
             .navigationTitle(account.name)
     }
 }
@@ -253,6 +257,7 @@ struct WebDAVDirectoryView: View {
                     .swipeActions(edge: .trailing) {
                         deleteButton(for: entry)
                         renameButton(for: entry)
+                        copyButton(for: entry)
                     }
                 } else {
                     Button {
@@ -264,6 +269,7 @@ struct WebDAVDirectoryView: View {
                     .swipeActions(edge: .trailing) {
                         deleteButton(for: entry)
                         renameButton(for: entry)
+                        copyButton(for: entry)
                     }
                 }
             }
@@ -272,10 +278,6 @@ struct WebDAVDirectoryView: View {
             if !isLoading && entries.isEmpty && errorMessage == nil {
                 ContentUnavailableView("空目录", systemImage: "folder")
             }
-        }
-        .navigationDestination(for: WebDAVEntry.self) { entry in
-            WebDAVDirectoryView(account: account, href: entry.href)
-                .navigationTitle(entry.name)
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -394,6 +396,14 @@ struct WebDAVDirectoryView: View {
         }
     }
 
+    private func copyButton(for entry: WebDAVEntry) -> some View {
+        Button {
+            Task { await copyEntry(entry) }
+        } label: {
+            Label("复制", systemImage: "doc.on.doc")
+        }
+    }
+
     private func makeClient() -> WebDAVClient {
         WebDAVClient(
             account: account,
@@ -490,5 +500,24 @@ struct WebDAVDirectoryView: View {
         } catch {
             errorMessage = "删除失败：\(error.localizedDescription)"
         }
+    }
+
+    private func copyEntry(_ entry: WebDAVEntry) async {
+        do {
+            let client = makeClient()
+            let name = copyName(for: entry.name)
+            let target = client.childHref(of: href, name: name)
+            try await client.copy(from: entry.href, to: target)
+            await load()
+        } catch {
+            errorMessage = "复制失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func copyName(for name: String) -> String {
+        let nsName = name as NSString
+        let base = nsName.deletingPathExtension
+        let ext = nsName.pathExtension
+        return ext.isEmpty ? "\(base) 副本" : "\(base) 副本.\(ext)"
     }
 }
