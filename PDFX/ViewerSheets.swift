@@ -215,7 +215,7 @@ struct TextEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editingRun: PDFTextRun?
     @State private var newText = ""
-    @State private var fitToWidth = true
+    @State private var editMode: TextEditMode = .fit
 
     var body: some View {
         NavigationStack {
@@ -261,12 +261,16 @@ struct TextEditSheet: View {
                                 .frame(minHeight: 120)
                         }
                         Section {
-                            Toggle("自动缩小字号以适应原位置", isOn: $fitToWidth)
-                            Text("修改的是原文本对象；不会自动重排后续段落。")
+                            Picker("修改方式", selection: $editMode) {
+                                ForEach(TextEditMode.allCases) { mode in
+                                    Text(mode.title).tag(mode)
+                                }
+                            }
+                            Text("仅替换：只改原文本对象。自动缩小字号：长文本缩小以适应原宽度。自动重排（实验性）：按原宽度换行，并下移同列下方对象；复杂版式可能变形。")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                             Button("保存修改") {
-                                model.replaceText(run: run, newText: newText, fitToOriginalWidth: fitToWidth)
+                                model.replaceText(run: run, newText: newText, mode: editMode)
                                 editingRun = nil
                             }
                         }
