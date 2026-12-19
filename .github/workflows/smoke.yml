@@ -3,6 +3,9 @@ name: Smoke Test
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - '.gitignore'
   pull_request:
   workflow_dispatch:
 
