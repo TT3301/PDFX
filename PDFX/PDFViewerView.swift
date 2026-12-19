@@ -164,6 +164,7 @@ struct PDFViewerView: View {
                 .sheet(isPresented: $model.showEncryption) { EncryptionSheet(model: model) }
                 .sheet(isPresented: $model.showShareSheet) { ActivityView(items: model.shareItems) }
                 .sheet(isPresented: $model.showOCRResult) { OCRResultView(text: model.ocrText) }
+                .sheet(isPresented: $model.showTextEditor) { TextEditSheet(model: model) }
                 .sheet(isPresented: $showSignaturePad) {
                     SignaturePadView { strokes in
                         if let point = signaturePoint {
@@ -279,6 +280,7 @@ struct PDFViewerView: View {
                 Button { model.printDocument() } label: { Label("打印", systemImage: "printer") }
                 Divider()
                 Button { model.runOCR() } label: { Label("OCR 当前页", systemImage: "text.viewfinder") }
+                Button { model.loadTextRuns() } label: { Label("文本编辑", systemImage: "text.cursor") }
                 Button { model.convert(format: .word) } label: { Label("转换为 Word", systemImage: "doc.richtext") }
                 Button { model.convert(format: .excel) } label: { Label("转换为 Excel", systemImage: "tablecells") }
                 Divider()

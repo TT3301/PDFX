@@ -24,3 +24,6 @@ samples/
 *.pem
 *.key
 .env
+
+# Vendored at build time
+vendor/pdfium/

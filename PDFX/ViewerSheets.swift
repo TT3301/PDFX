@@ -210,6 +210,77 @@ struct EncryptionSheet: View {
     }
 }
 
+struct TextEditSheet: View {
+    @ObservedObject var model: PDFViewerModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var editingRun: PDFTextRun?
+    @State private var newText = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if model.textRuns.isEmpty {
+                    ContentUnavailableView(
+                        "没有可编辑文本",
+                        systemImage: "text.cursor",
+                        description: Text("该 PDF 没有可识别的文本对象。")
+                    )
+                } else {
+                    ForEach(model.textRuns) { run in
+                        Button {
+                            editingRun = run
+                            newText = run.text
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(run.text)
+                                    .lineLimit(2)
+                                    .foregroundStyle(.primary)
+                                Text("第 \(run.pageIndex + 1) 页")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("文本编辑")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .sheet(item: $editingRun) { run in
+                NavigationStack {
+                    Form {
+                        Section("原始文本") {
+                            Text(run.text)
+                        }
+                        Section("新文本") {
+                            TextEditor(text: $newText)
+                                .frame(minHeight: 120)
+                        }
+                        Section {
+                            Text("修改的是原文本对象；不会自动重排后续段落。")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            Button("保存修改") {
+                                model.replaceText(run: run, newText: newText)
+                                editingRun = nil
+                            }
+                        }
+                    }
+                    .navigationTitle("编辑文本")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("取消") { editingRun = nil }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct SignaturePadView: View {
     let onDone: ([[CGPoint]]) -> Void
     @Environment(\.dismiss) private var dismiss

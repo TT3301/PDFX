@@ -38,6 +38,8 @@ final class PDFViewerModel: ObservableObject {
     @Published var isOCRRunning = false
     @Published var isConverting = false
     @Published var pageRevision = 0
+    @Published var textRuns: [PDFTextRun] = []
+    @Published var showTextEditor = false
 
     weak var pdfView: PDFView?
 
@@ -393,5 +395,55 @@ final class PDFViewerModel: ObservableObject {
     func refreshPages() {
         pageCount = document?.pageCount ?? 0
         pageRevision += 1
+    }
+
+    func loadTextRuns() {
+        do {
+            let data = try Data(contentsOf: url)
+            let textDocument = try PDFiumTextDocument(data: data, password: documentPassword)
+            textRuns = try textDocument.runs()
+            showTextEditor = true
+        } catch {
+            alertMessage = "文本编辑初始化失败：\(error.localizedDescription)"
+        }
+    }
+
+    func replaceText(run: PDFTextRun, newText: String) {
+        do {
+            let data = try Data(contentsOf: url)
+            let textDocument = try PDFiumTextDocument(data: data, password: documentPassword)
+            let updated = try textDocument.replaceText(in: run, with: newText)
+            try updated.write(to: url, options: .atomic)
+
+            guard let reloaded = PDFDocument(url: url) else {
+                alertMessage = "编辑后无法重新打开 PDF。"
+                return
+            }
+            if reloaded.isLocked {
+                if let password = documentPassword, reloaded.unlock(withPassword: password) {
+                    document = reloaded
+                    finishLoading(reloaded)
+                } else {
+                    document = reloaded
+                    isLocked = true
+                }
+            } else {
+                document = reloaded
+                finishLoading(reloaded)
+            }
+            pageRevision += 1
+            refreshTextRuns()
+        } catch {
+            alertMessage = "文本编辑失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func refreshTextRuns() {
+        guard let data = try? Data(contentsOf: url),
+              let textDocument = try? PDFiumTextDocument(data: data, password: documentPassword),
+              let runs = try? textDocument.runs() else {
+            return
+        }
+        textRuns = runs
     }
 }
