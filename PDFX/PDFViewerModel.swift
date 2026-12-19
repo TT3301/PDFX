@@ -198,7 +198,7 @@ final class PDFViewerModel: ObservableObject {
                 guard let page = selection.pages.first else { continue }
                 let pageIndex = background.index(for: page)
                 guard pageIndex >= 0 else { continue }
-                let range = selection.range(at: page)
+                let range = selection.range(at: 0, on: page)
                 guard range.location != NSNotFound else { continue }
                 hits.append(SearchHit(pageIndex: pageIndex, range: range))
             }
