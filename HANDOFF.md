@@ -129,9 +129,10 @@
 - 产物：artifact `PDFX-unsigned-ipa`（`PDFX-unsigned.ipa`、`PDFX-unsigned.ipa.sha256`、`build.log`），保留 14 天
 - Release：`main` 构建成功后自动更新滚动 Release `ci-latest`（<https://github.com/TT3301/PDFX/releases/tag/ci-latest>），资产为 `PDFX-unsigned.ipa`、`PDFX-unsigned.ipa.sha256`
 - 首次成功 run：<https://github.com/TT3301/PDFX/actions/runs/50459785957>
-- 最新构建 run：<https://github.com/TT3301/PDFX/actions/runs/50468120656>
-- 模拟器冒烟：`.github/workflows/smoke.yml`（下载 iOS Simulator arm64 PDFium → 构建 → 启动 → 5 秒后检查进程 + 截图）；最新通过 run：<https://github.com/TT3301/PDFX/actions/runs/50468120706>
-- 最新 Release IPA SHA-256：`356c7837be612f83a3abb9ec557b45da1482c1f41315ce7433240c91f937e97a`
+- 最新构建 run：<https://github.com/TT3301/PDFX/actions/runs/50469793733>
+- 模拟器冒烟：`.github/workflows/smoke.yml`（下载 iOS Simulator arm64 PDFium → 构建 → 启动 → 5 秒后检查进程 + 截图）；最新通过 run：<https://github.com/TT3301/PDFX/actions/runs/50469793751>
+- 最新 Release IPA SHA-256：`00ee26dcbda22e1487bbb3d265e515f3e592b4379e85a323536b7c609863bd72`
+- 文档类改动（`**.md`、`.gitignore`）不会触发重建；以 Release 的 `.sha256` 资产为准
 - **硬性规则：本地不编译、不打包 IPA；所有构建只走 GitHub Actions。**
 
 主要源码：
