@@ -163,41 +163,52 @@ final class PDFiumTextDocument {
                     let extraLines = Float(lines.count - 1)
                     let shift = extraLines * lineHeight
                     if originalBottom - shift >= 0 {
-                        shiftObjectsBelow(
-                            page: page,
-                            excluding: object,
-                            originalLeft: originalLeft,
-                            originalRight: originalRight,
-                            originalBottom: originalBottom,
-                            delta: -shift
-                        )
-                        if setText(object, lines[0]) {
-                            var red: UInt32 = 0
-                            var green: UInt32 = 0
-                            var blue: UInt32 = 0
-                            var alpha: UInt32 = 255
-                            _ = FPDFPageObj_GetFillColor(object, &red, &green, &blue, &alpha)
-                            var allCreated = true
-                            for (index, line) in lines.dropFirst().enumerated() {
-                                guard let newObject = FPDFPageObj_CreateTextObj(document, font, fontSize),
-                                      setText(newObject, line) else {
-                                    allCreated = false
-                                    break
-                                }
-                                _ = FPDFPageObj_SetFillColor(newObject, red, green, blue, alpha)
-                                var newMatrix = matrix
-                                newMatrix.f -= Float(index + 1) * lineHeight
-                                _ = FPDFPageObj_SetMatrix(newObject, &newMatrix)
+                        var red: UInt32 = 0
+                        var green: UInt32 = 0
+                        var blue: UInt32 = 0
+                        var alpha: UInt32 = 255
+                        _ = FPDFPageObj_GetFillColor(object, &red, &green, &blue, &alpha)
+
+                        var created: [FPDF_PAGEOBJECT] = []
+                        var creationOK = true
+                        for (index, line) in lines.dropFirst().enumerated() {
+                            guard let newObject = FPDFPageObj_CreateTextObj(document, font, fontSize),
+                                  setText(newObject, line) else {
+                                creationOK = false
+                                break
+                            }
+                            _ = FPDFPageObj_SetFillColor(newObject, red, green, blue, alpha)
+                            var newMatrix = matrix
+                            newMatrix.f -= Float(index + 1) * lineHeight
+                            if FPDFPageObj_SetMatrix(newObject, &newMatrix) == 0 {
+                                FPDFPageObj_Destroy(newObject)
+                                creationOK = false
+                                break
+                            }
+                            created.append(newObject)
+                        }
+
+                        if creationOK, setText(object, lines[0]) {
+                            shiftObjectsBelow(
+                                page: page,
+                                excluding: object,
+                                originalLeft: originalLeft,
+                                originalRight: originalRight,
+                                originalBottom: originalBottom,
+                                delta: -shift
+                            )
+                            for newObject in created {
                                 FPDFPage_InsertObject(page, newObject)
                             }
-                            if allCreated {
-                                FPDFText_ClosePage(textPage)
-                                textPageIsOpen = false
-                                guard FPDFPage_GenerateContent(page) != 0 else {
-                                    throw PDFiumError.saveFailed
-                                }
-                                return try saveToData()
+                            FPDFText_ClosePage(textPage)
+                            textPageIsOpen = false
+                            guard FPDFPage_GenerateContent(page) != 0 else {
+                                throw PDFiumError.saveFailed
                             }
+                            return try saveToData()
+                        }
+                        for newObject in created {
+                            FPDFPageObj_Destroy(newObject)
                         }
                     }
                 }
@@ -208,7 +219,7 @@ final class PDFiumTextDocument {
             throw PDFiumError.setTextFailed
         }
 
-        if mode == .fit, hasOriginalBounds, originalWidth > 0 {
+        if mode == .fit || mode == .reflow, hasOriginalBounds, originalWidth > 0 {
             var newLeft: Float = 0
             var newBottom: Float = 0
             var newRight: Float = 0
