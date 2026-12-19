@@ -44,7 +44,7 @@ PDFX 是一个本地优先的 iOS PDF 阅读/编辑 App：**无官方账号、�
 - **TTS 朗读（v1 不做）**
 - PDF 文字编辑/转换之外的 PDF 内容重排类高级编辑（按需单独立项）
 
-已知限制：当前文本对象编辑为对象级替换，不自动重排后续段落；替换后的长文本可能溢出原位置。
+已知限制：当前文本对象编辑为对象级替换，不自动重排后续段落；可选自动缩小字号以适应原位置，长文本可能缩小或溢出。
 
 > 边界变更必须由主人明确确认，并同步更新 [HANDOFF.md](HANDOFF.md)、[NEW_APP_PLAN.md](NEW_APP_PLAN.md)、[REVERSE_ENGINEERING_DEV_DOC.md](REVERSE_ENGINEERING_DEV_DOC.md)。
 

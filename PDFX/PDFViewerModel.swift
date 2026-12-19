@@ -413,11 +413,11 @@ final class PDFViewerModel: ObservableObject {
         }
     }
 
-    func replaceText(run: PDFTextRun, newText: String) {
+    func replaceText(run: PDFTextRun, newText: String, fitToOriginalWidth: Bool) {
         do {
             let data = try Data(contentsOf: url)
             let textDocument = try PDFiumTextDocument(data: data, password: documentPassword)
-            let updated = try textDocument.replaceText(in: run, with: newText)
+            let updated = try textDocument.replaceText(in: run, with: newText, fitToOriginalWidth: fitToOriginalWidth)
             try updated.write(to: url, options: .atomic)
 
             guard let reloaded = PDFDocument(url: url) else {

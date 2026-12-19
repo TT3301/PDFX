@@ -107,7 +107,7 @@ final class PDFiumTextDocument {
         return output
     }
 
-    func replaceText(in run: PDFTextRun, with newText: String) throws -> Data {
+    func replaceText(in run: PDFTextRun, with newText: String, fitToOriginalWidth: Bool = true) throws -> Data {
         guard !newText.isEmpty else { throw PDFiumError.emptyText }
         guard let page = FPDF_LoadPage(document, Int32(run.pageIndex)) else {
             throw PDFiumError.pageLoadFailed
@@ -121,13 +121,40 @@ final class PDFiumTextDocument {
             throw PDFiumError.objectNotFound
         }
 
+        var originalLeft: Float = 0
+        var originalBottom: Float = 0
+        var originalRight: Float = 0
+        var originalTop: Float = 0
+        let hasOriginalBounds = FPDFPageObj_GetBounds(object, &originalLeft, &originalBottom, &originalRight, &originalTop) != 0
+        let originalWidth = originalRight - originalLeft
+
         var utf16 = Array(newText.utf16)
         utf16.append(0)
         let success = utf16.withUnsafeBufferPointer { buffer in
             FPDFText_SetText(object, buffer.baseAddress)
         }
+        guard success != 0 else {
+            FPDFText_ClosePage(textPage)
+            throw PDFiumError.setTextFailed
+        }
+
+        if fitToOriginalWidth, hasOriginalBounds, originalWidth > 0 {
+            var newLeft: Float = 0
+            var newBottom: Float = 0
+            var newRight: Float = 0
+            var newTop: Float = 0
+            if FPDFPageObj_GetBounds(object, &newLeft, &newBottom, &newRight, &newTop) != 0 {
+                let newWidth = newRight - newLeft
+                if newWidth > originalWidth {
+                    var fontSize: Float = 0
+                    if FPDFTextObj_GetFontSize(object, &fontSize) != 0, fontSize > 0 {
+                        _ = FPDFTextObj_SetFontSize(object, fontSize * (originalWidth / newWidth))
+                    }
+                }
+            }
+        }
+
         FPDFText_ClosePage(textPage)
-        guard success != 0 else { throw PDFiumError.setTextFailed }
         guard FPDFPage_GenerateContent(page) != 0 else {
             throw PDFiumError.saveFailed
         }
