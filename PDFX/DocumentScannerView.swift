@@ -2,7 +2,6 @@ import SwiftUI
 import UIKit
 @preconcurrency import VisionKit
 
-@MainActor
 struct DocumentScannerView: UIViewControllerRepresentable {
     let onFinish: ([UIImage]) -> Void
     let onCancel: () -> Void
@@ -20,7 +19,6 @@ struct DocumentScannerView: UIViewControllerRepresentable {
 
     func updateUIViewController(_ uiViewController: VNDocumentCameraViewController, context: Context) {}
 
-    @MainActor
     final class Coordinator: NSObject, VNDocumentCameraViewControllerDelegate {
         let parent: DocumentScannerView
 
@@ -33,15 +31,21 @@ struct DocumentScannerView: UIViewControllerRepresentable {
             for index in 0..<scan.pageCount {
                 images.append(scan.imageOfPage(at: index))
             }
-            parent.onFinish(images)
+            DispatchQueue.main.async {
+                self.parent.onFinish(images)
+            }
         }
 
         func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
-            parent.onCancel()
+            DispatchQueue.main.async {
+                self.parent.onCancel()
+            }
         }
 
         func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) {
-            parent.onError(error)
+            DispatchQueue.main.async {
+                self.parent.onError(error)
+            }
         }
     }
 }

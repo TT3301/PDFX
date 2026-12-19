@@ -249,17 +249,14 @@ private final class WebDAVXMLParser: NSObject, XMLParserDelegate {
 }
 
 enum WebDAVDateParser {
-    private static let rfc1123: DateFormatter = {
+    static func parse(_ value: String) -> Date? {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
-        return formatter
-    }()
-
-    private static let iso8601 = ISO8601DateFormatter()
-
-    static func parse(_ value: String) -> Date? {
-        rfc1123.date(from: value) ?? iso8601.date(from: value)
+        if let date = formatter.date(from: value) {
+            return date
+        }
+        return ISO8601DateFormatter().date(from: value)
     }
 }
 
