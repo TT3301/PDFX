@@ -2,8 +2,9 @@
 
 > 更新时间：2026-12-19
 > App 名称：**PDFX**（Bundle ID 先用 `com.example.pdfx` 占位）
-> 状态：资料已同步；M0 工程骨架尚未生成
+> 状态：资料已同步；M0 骨架已生成；GitHub Actions 构建通过
 > 路线：B（全新开发，不复用旧 App 二进制/框架）
+> 仓库：<https://github.com/TT3301/PDFX>（private）
 
 ## 1. 任务目标
 
@@ -84,27 +85,41 @@
 | M8 | 真文本对象编辑：修改原文文字、字体/字号、重排 |
 | M9 | PDF → Word/Excel：本地文本提取 + OCR 兜底，生成 docx/xlsx |
 
-## 7. 下一步（待执行）
+## 7. 下一步
 
-按路线 B 生成 M0 骨架：
-- `project.yml`（XcodeGen）
-- `PDFXApp.swift`（SwiftUI 入口）
-- `LibraryView.swift`（本地文件列表）
-- `PDFViewerView.swift`（PDFKit 包装）
-- `SettingsView.swift`（无账号、无内购，仅本地选项 + WebDAV 入口）
-- `WebDAVAccountsView.swift`（WebDAV 配置占位）
-
-生成后：`xcodegen && open *.xcodeproj`。
+M0 已完成（见第 9 节）。下一步按里程碑推进：
+- M1 PDF 阅读器：翻页/缩放/目录/搜索/书签
+- 后续 M2–M9 见 [NEW_APP_PLAN.md](NEW_APP_PLAN.md)
 
 ## 8. 目录约定
 
 ```
 /Volumes/T7/dsh/DevSoft-workspace/pdfx/
+├── AGENTS.md                  # 项目工作规范（Agent 必读）
+├── README.md
 ├── HANDOFF.md
 ├── NEW_APP_PLAN.md
 ├── REVERSE_ENGINEERING_DEV_DOC.md
-└── samples/
-    └── PDFExpert_7.25.8_Premium无弹窗.ipa
+├── project.yml                # XcodeGen 工程定义
+├── PDFX/                      # App 源码
+├── .github/workflows/build-ipa.yml
+└── samples/                   # 本地样本（.gitignore，不入库）
 ```
 
 > 备注：原会话中的文档路径在 Windows 机器（`C:\Users\...\pdfexpert\`）；本目录是当前 Mac 工作区内的同步副本，并已按主人确认更新为 **PDFX** 名称与 v1 边界（加回文字编辑与转换、iOS 26+、TTS 不做）。
+
+## 9. 仓库与 CI
+
+- 仓库：<https://github.com/TT3301/PDFX>（private，`main` 分支）
+- 工作流：`.github/workflows/build-ipa.yml`（名称 `Build IPA`）
+- 触发：push 到 `main`、PR、手动 `workflow_dispatch`
+- Runner：`macos-26`，Xcode 26.6（构建实测）
+- 构建命令：XcodeGen 生成工程 → `xcodebuild -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO` → 打包 `Payload/PDFX.app` → `PDFX-unsigned.ipa`
+- 产物：artifact `PDFX-unsigned-ipa`（`PDFX-unsigned.ipa`、`PDFX-unsigned.ipa.sha256`、`build.log`），保留 14 天
+- 首次成功 run：<https://github.com/TT3301/PDFX/actions/runs/50459785957>
+- **硬性规则：本地不编译、不打包 IPA；所有构建只走 GitHub Actions。**
+
+M0 已落地文件：
+- `project.yml`、`PDFX/PDFXApp.swift`、`PDFX/LibraryView.swift`、`PDFX/DocumentStore.swift`、`PDFX/PDFViewerView.swift`、`PDFX/SettingsView.swift`、`PDFX/WebDAVAccountsView.swift`
+- 本地化：`PDFX/en.lproj/Localizable.strings`、`PDFX/zh-Hans.lproj/Localizable.strings`
+- 工程规范：`AGENTS.md`、`README.md`、`.gitignore`
