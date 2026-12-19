@@ -18,6 +18,11 @@ struct PDFKitView: UIViewRepresentable {
         view.displayDirection = .vertical
         view.backgroundColor = .systemBackground
         model.pdfView = view
+        // Toggling night mode swaps the SwiftUI branch and recreates this view;
+        // restore the page the reader was on.
+        if model.currentPageIndex > 0, let page = document.page(at: model.currentPageIndex) {
+            view.go(to: page)
+        }
         return view
     }
 
@@ -25,8 +30,9 @@ struct PDFKitView: UIViewRepresentable {
         if uiView.document !== document {
             uiView.document = document
         }
-        uiView.backgroundColor = model.isNightMode ? .black : .systemBackground
-        uiView.layer.compositingFilter = model.isNightMode ? "colorInvert" : nil
+        // Night mode inverts at the SwiftUI layer, so keep the PDFView background
+        // white in night mode (it inverts to black) and normal otherwise.
+        uiView.backgroundColor = model.isNightMode ? .white : .systemBackground
     }
 
     final class Coordinator {}
@@ -134,8 +140,8 @@ struct PDFViewerView: View {
     @State private var showClearConfirm = false
     @State private var passwordInput = ""
 
-    init(url: URL, isModal: Bool = false) {
-        _model = StateObject(wrappedValue: PDFViewerModel(url: url))
+    init(url: URL, isModal: Bool = false, remoteUploadHandler: RemoteDocumentUploadHandler? = nil) {
+        _model = StateObject(wrappedValue: PDFViewerModel(url: url, remoteUploadHandler: remoteUploadHandler))
         self.isModal = isModal
     }
 
@@ -143,7 +149,10 @@ struct PDFViewerView: View {
         Group {
             if let document = model.document, !model.isLocked {
                 ZStack {
-                    PDFKitView(document: document, model: model)
+                    if model.isNightMode {
+                        Color.black.ignoresSafeArea()
+                    }
+                    pdfContent(document)
                     if model.annotationTool.isPageTool {
                         AnnotationLayer(model: model) { point in
                             handleTap(point)
@@ -200,6 +209,21 @@ struct PDFViewerView: View {
             Button("好", role: .cancel) {}
         } message: {
             Text(model.alertMessage ?? "")
+        }
+        .onDisappear {
+            // Leaving the reader with edited form values should not lose them.
+            model.saveFormIfChanged()
+        }
+    }
+
+    /// Night mode inverts at the SwiftUI layer; `compositingFilter` is ignored on iOS.
+    @ViewBuilder
+    private func pdfContent(_ document: PDFDocument) -> some View {
+        if model.isNightMode {
+            PDFKitView(document: document, model: model)
+                .colorInvert()
+        } else {
+            PDFKitView(document: document, model: model)
         }
     }
 
@@ -283,6 +307,17 @@ struct PDFViewerView: View {
                 Button { model.loadTextRuns() } label: { Label("文本编辑", systemImage: "text.cursor") }
                 Button { model.convert(format: .word) } label: { Label("转换为 Word", systemImage: "doc.richtext") }
                 Button { model.convert(format: .excel) } label: { Label("转换为 Excel", systemImage: "tablecells") }
+                if model.hasFormFields {
+                    Button { model.saveForm() } label: { Label("保存表单", systemImage: "square.and.arrow.down") }
+                }
+                if model.canUploadToRemote {
+                    Button {
+                        Task { await model.uploadToRemote() }
+                    } label: {
+                        Label("上传覆盖到 WebDAV", systemImage: "arrow.up.to.line")
+                    }
+                    .disabled(model.isUploadingToRemote)
+                }
                 Divider()
                 Button { model.showEncryption = true } label: { Label("密码与加密", systemImage: "lock") }
                 Button(role: .destructive) { showClearConfirm = true } label: {
@@ -315,7 +350,7 @@ struct PDFViewerView: View {
 
             Spacer()
 
-            if model.isOCRRunning || model.isConverting {
+            if model.isOCRRunning || model.isConverting || model.isUploadingToRemote {
                 ProgressView()
             }
 

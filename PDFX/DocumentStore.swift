@@ -48,6 +48,20 @@ enum DocumentStore {
         listDocuments(in: documentsDirectory)
     }
 
+    /// Every PDF in the library, including files nested in folders.
+    static func listAllDocuments() -> [DocumentItem] {
+        guard let enumerator = FileManager.default.enumerator(
+            at: documentsDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+        var items: [DocumentItem] = []
+        for case let url as URL in enumerator where url.pathExtension.lowercased() == "pdf" {
+            items.append(DocumentItem(url: url))
+        }
+        return items.sorted { $0.modified > $1.modified }
+    }
+
     static func listDocuments(in directory: URL) -> [DocumentItem] {
         let urls = (try? FileManager.default.contentsOfDirectory(
             at: directory,
@@ -151,9 +165,9 @@ enum RecentStore {
 
     static func mark(_ url: URL) {
         let base = DocumentStore.documentsDirectory.path
-        let relative = url.path.hasPrefix(base + "/")
-            ? String(url.path.dropFirst(base.count + 1))
-            : url.lastPathComponent
+        // Only library files belong in recents; WebDAV cache files live outside it.
+        guard url.path.hasPrefix(base + "/") else { return }
+        let relative = String(url.path.dropFirst(base.count + 1))
         var names = UserDefaults.standard.stringArray(forKey: key) ?? []
         names.removeAll { $0 == relative }
         names.insert(relative, at: 0)

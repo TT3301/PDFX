@@ -60,34 +60,56 @@ struct PDFTextRun: Identifiable, Hashable {
 /// Edits existing PDF text objects through PDFium's text API.
 /// This changes the original text object; it does not add an overlay.
 final class PDFiumTextDocument {
+    /// PDFium's C API is not thread-safe, so every entry point shares one lock.
+    private nonisolated(unsafe) static let pdfiumLock = NSLock()
     private static let initializeLibrary: Void = {
         FPDF_InitLibrary()
     }()
 
-    private let data: Data
+    /// `FPDF_LoadMemDocument` keeps referencing the caller's buffer for the
+    /// document's lifetime, so the bytes must live in an owned allocation
+    /// instead of a temporary `withUnsafeBytes` pointer.
+    private let dataBuffer: UnsafeMutableRawPointer
     private let document: FPDF_DOCUMENT
 
     init(data: Data, password: String?) throws {
+        guard !data.isEmpty else { throw PDFiumError.loadFailed }
+        let buffer = UnsafeMutableRawPointer.allocate(
+            byteCount: data.count,
+            alignment: MemoryLayout<UInt8>.alignment
+        )
+        data.copyBytes(to: buffer.assumingMemoryBound(to: UInt8.self), count: data.count)
+
+        Self.pdfiumLock.lock()
         _ = Self.initializeLibrary
-        self.data = data
-        let loaded = data.withUnsafeBytes { buffer -> FPDF_DOCUMENT? in
-            guard let base = buffer.baseAddress else { return nil }
-            if let password, !password.isEmpty {
-                return password.withCString { pointer in
-                    FPDF_LoadMemDocument(base, Int32(buffer.count), pointer)
-                }
+        let loaded: FPDF_DOCUMENT?
+        if let password, !password.isEmpty {
+            loaded = password.withCString { pointer in
+                FPDF_LoadMemDocument(buffer, Int32(data.count), pointer)
             }
-            return FPDF_LoadMemDocument(base, Int32(buffer.count), nil)
+        } else {
+            loaded = FPDF_LoadMemDocument(buffer, Int32(data.count), nil)
         }
-        guard let loaded else { throw PDFiumError.loadFailed }
+        Self.pdfiumLock.unlock()
+
+        guard let loaded else {
+            buffer.deallocate()
+            throw PDFiumError.loadFailed
+        }
+        dataBuffer = buffer
         document = loaded
     }
 
     deinit {
+        Self.pdfiumLock.lock()
         FPDF_CloseDocument(document)
+        Self.pdfiumLock.unlock()
+        dataBuffer.deallocate()
     }
 
     func runs() throws -> [PDFTextRun] {
+        Self.pdfiumLock.lock()
+        defer { Self.pdfiumLock.unlock() }
         var output: [PDFTextRun] = []
         let pageCount = Int(FPDF_GetPageCount(document))
         for pageIndex in 0..<pageCount {
@@ -124,6 +146,8 @@ final class PDFiumTextDocument {
     }
 
     func replaceText(in run: PDFTextRun, with newText: String, mode: TextEditMode = .fit) throws -> Data {
+        Self.pdfiumLock.lock()
+        defer { Self.pdfiumLock.unlock() }
         guard !newText.isEmpty else { throw PDFiumError.emptyText }
         guard let page = FPDF_LoadPage(document, Int32(run.pageIndex)) else {
             throw PDFiumError.pageLoadFailed
