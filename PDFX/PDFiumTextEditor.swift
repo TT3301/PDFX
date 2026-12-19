@@ -43,7 +43,6 @@ struct PDFTextRun: Identifiable, Hashable {
 
 /// Edits existing PDF text objects through PDFium's text API.
 /// This changes the original text object; it does not add an overlay.
-@MainActor
 final class PDFiumTextDocument {
     private static let initializeLibrary: Void = {
         FPDF_InitLibrary()
