@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -83,3 +83,20 @@ jobs:
             PDFX-unsigned.ipa.sha256
             build.log
           retention-days: 14
+
+      - name: Publish latest CI release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ci-latest
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          NOTES=$(printf 'Unsigned IPA built by GitHub Actions.\n\n- Commit: `%s`\n- Run: %s\n- Sign with your own certificate (7-day / SideStore / AltStore).\n' "${GITHUB_SHA}" "${RUN_URL}")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" PDFX-unsigned.ipa PDFX-unsigned.ipa.sha256 --clobber
+            gh release edit "$TAG" --title "PDFX 最新构建（未签名）" --notes "$NOTES"
+          else
+            gh release create "$TAG" PDFX-unsigned.ipa PDFX-unsigned.ipa.sha256 \
+              --title "PDFX 最新构建（未签名）" --notes "$NOTES"
+          fi

@@ -14,6 +14,7 @@ PDFX 是一个本地优先的 iOS PDF 阅读/编辑 App：**无官方账号、�
 - 本地只允许：修改代码/文档、`git` 操作、可选的 `xcodegen generate`（仅生成工程文件，不编译、不打包、不签名）。
 - 构建入口：`.github/workflows/build-ipa.yml`。
 - 产物：artifact `PDFX-unsigned-ipa`，内含 `PDFX-unsigned.ipa`、`PDFX-unsigned.ipa.sha256`、`build.log`。
+- Release：`main` 构建成功后自动更新滚动 Release `ci-latest`（标题「PDFX 最新构建（未签名）」），资产为 `PDFX-unsigned.ipa` 与 `.sha256`；下载地址 <https://github.com/TT3301/PDFX/releases/tag/ci-latest>。
 - 需要验证编译时：push 分支、开 PR，或 `gh workflow run build-ipa.yml`，以 Actions 结果为准；失败按日志修，不在本地绕。
 - 产物是 **unsigned IPA**；签名用主人自己的 7 天证书流程（SideStore / AltStore 等）在设备侧完成。
 - 仓库禁止提交：证书、描述文件、私钥、密码、API Token、`.ipa` 文件、签名后的产物。

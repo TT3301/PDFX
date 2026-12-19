@@ -110,12 +110,13 @@ M0 已完成（见第 9 节）。下一步按里程碑推进：
 
 ## 9. 仓库与 CI
 
-- 仓库：<https://github.com/TT3301/PDFX>（private，`main` 分支）
+- 仓库：<https://github.com/TT3301/PDFX>（**public**，`main` 分支）
 - 工作流：`.github/workflows/build-ipa.yml`（名称 `Build IPA`）
 - 触发：push 到 `main`、PR、手动 `workflow_dispatch`
 - Runner：`macos-26`，Xcode 26.6（构建实测）
 - 构建命令：XcodeGen 生成工程 → `xcodebuild -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO` → 打包 `Payload/PDFX.app` → `PDFX-unsigned.ipa`
 - 产物：artifact `PDFX-unsigned-ipa`（`PDFX-unsigned.ipa`、`PDFX-unsigned.ipa.sha256`、`build.log`），保留 14 天
+- Release：`main` 构建成功后自动更新滚动 Release `ci-latest`（<https://github.com/TT3301/PDFX/releases/tag/ci-latest>），资产为 `PDFX-unsigned.ipa`、`PDFX-unsigned.ipa.sha256`
 - 首次成功 run：<https://github.com/TT3301/PDFX/actions/runs/50459785957>
 - **硬性规则：本地不编译、不打包 IPA；所有构建只走 GitHub Actions。**
 

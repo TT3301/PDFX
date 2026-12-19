@@ -23,6 +23,19 @@
 
 下载：Actions → 对应 run → Artifacts → `PDFX-unsigned-ipa`。
 
+## Release（直接下载 IPA）
+
+`main` 每次构建成功后，会自动更新滚动 Release：
+
+- 页面：<https://github.com/TT3301/PDFX/releases/tag/ci-latest>
+- 资产：`PDFX-unsigned.ipa`、`PDFX-unsigned.ipa.sha256`
+
+也可以直接命令下载：
+
+```bash
+gh release download ci-latest -R TT3301/PDFX -p 'PDFX-unsigned.ipa*'
+```
+
 ## 签名
 
 CI 只产出 **unsigned IPA**。签名按主人现有的 7 天证书流程在设备侧完成（SideStore / AltStore 等），证书与描述文件不进仓库。
