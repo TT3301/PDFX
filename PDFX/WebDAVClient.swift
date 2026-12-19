@@ -2,24 +2,27 @@ import CryptoKit
 import Foundation
 import Security
 
-final class WebDAVClient: NSObject, URLSessionDelegate, @unchecked Sendable {
+final class WebDAVClient: @unchecked Sendable {
     let account: WebDAVAccount
-    private let password: String
-    private var session: URLSession?
+    private let session: URLSession
+    // URLSession retains its delegate until invalidated. The delegate stores only
+    // value-type credentials, so it never keeps the client itself alive.
+    private let sessionDelegate: WebDAVSessionDelegate
 
     init(account: WebDAVAccount, password: String) {
         self.account = account
-        self.password = password
-        super.init()
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 180
         configuration.waitsForConnectivity = false
-        session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+        let delegate = WebDAVSessionDelegate(account: account, password: password)
+        sessionDelegate = delegate
+        session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 
     deinit {
-        session?.invalidateAndCancel()
+        // Invalidate explicitly so the session releases its delegate and work queue.
+        session.finishTasksAndInvalidate()
     }
 
     private var baseURL: URL? {
@@ -39,10 +42,37 @@ final class WebDAVClient: NSObject, URLSessionDelegate, @unchecked Sendable {
         return URL(string: href, relativeTo: baseURL)?.absoluteURL
     }
 
+    /// Allowed characters for a single path segment: `urlPathAllowed` minus `/`,
+    /// so file names with spaces, CJK characters or `#?%` stay one segment.
+    private static let urlPathSegmentAllowed: CharacterSet = {
+        var set = CharacterSet.urlPathAllowed
+        set.remove(charactersIn: "/")
+        return set
+    }()
+
     func childHref(of href: String?, name: String) -> String {
-        let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
-        guard let href, !href.isEmpty else { return encoded }
-        return href.hasSuffix("/") ? href + encoded : href + "/" + encoded
+        let encoded = name.addingPercentEncoding(withAllowedCharacters: Self.urlPathSegmentAllowed) ?? name
+        let parentHref: String
+        if let href, !href.isEmpty {
+            parentHref = href
+        } else if let baseURL = self.baseURL {
+            // Root listings pass `href == nil`; build from baseURL so sub-path
+            // deployments (e.g. https://host/dav/) keep their prefix.
+            parentHref = baseURL.absoluteString
+        } else {
+            return encoded
+        }
+        return parentHref.hasSuffix("/") ? parentHref + encoded : parentHref + "/" + encoded
+    }
+
+    /// Canonical path used to recognise the collection's own PROPFIND entry.
+    static func normalizedPath(of url: URL) -> String {
+        let decoded = url.path.removingPercentEncoding ?? url.path
+        var path = decoded
+        while path.count > 1 && path.hasSuffix("/") {
+            path.removeLast()
+        }
+        return path
     }
 
     func list(path: String?) async throws -> [WebDAVEntry] {
@@ -114,8 +144,7 @@ final class WebDAVClient: NSObject, URLSessionDelegate, @unchecked Sendable {
     }
 
     private func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {
-        guard let session else { throw WebDAVError.invalidResponse }
-        return try await session.data(for: request)
+        try await session.data(for: request)
     }
 
     private func check(_ response: URLResponse, data: Data) throws {
@@ -124,27 +153,6 @@ final class WebDAVClient: NSObject, URLSessionDelegate, @unchecked Sendable {
             let message = String(data: data, encoding: .utf8) ?? ""
             throw WebDAVError.http(http.statusCode, message)
         }
-    }
-
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        let method = challenge.protectionSpace.authenticationMethod
-        if method == NSURLAuthenticationMethodHTTPBasic || method == NSURLAuthenticationMethodHTTPDigest {
-            let credential = URLCredential(user: account.username, password: password, persistence: .forSession)
-            completionHandler(.useCredential, credential)
-            return
-        }
-        if method == NSURLAuthenticationMethodServerTrust, let trust = challenge.protectionSpace.serverTrust {
-            if account.allowSelfSigned,
-               let actual = Self.fingerprint(of: trust),
-               !account.certificateFingerprint.isEmpty,
-               actual == Self.normalized(account.certificateFingerprint) {
-                completionHandler(.useCredential, URLCredential(trust: trust))
-                return
-            }
-            completionHandler(.performDefaultHandling, nil)
-            return
-        }
-        completionHandler(.performDefaultHandling, nil)
     }
 
     static func fingerprint(of trust: SecTrust) -> String? {
@@ -174,6 +182,45 @@ final class WebDAVClient: NSObject, URLSessionDelegate, @unchecked Sendable {
       </d:prop>
     </d:propfind>
     """
+}
+
+/// URLSession delegate kept separate from `WebDAVClient` so the session's strong
+/// reference to its delegate never forms a retain cycle with the client.
+final class WebDAVSessionDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
+    private let account: WebDAVAccount
+    private let password: String
+
+    init(account: WebDAVAccount, password: String) {
+        self.account = account
+        self.password = password
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let method = challenge.protectionSpace.authenticationMethod
+        if method == NSURLAuthenticationMethodHTTPBasic || method == NSURLAuthenticationMethodHTTPDigest {
+            // A server that keeps challenging would otherwise make URLSession
+            // retry the same wrong credentials forever; cancel after the first failure.
+            if challenge.previousFailureCount > 0 {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            }
+            let credential = URLCredential(user: account.username, password: password, persistence: .forSession)
+            completionHandler(.useCredential, credential)
+            return
+        }
+        if method == NSURLAuthenticationMethodServerTrust, let trust = challenge.protectionSpace.serverTrust {
+            if account.allowSelfSigned,
+               let actual = WebDAVClient.fingerprint(of: trust),
+               !account.certificateFingerprint.isEmpty,
+               actual == WebDAVClient.normalized(account.certificateFingerprint) {
+                completionHandler(.useCredential, URLCredential(trust: trust))
+                return
+            }
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        completionHandler(.performDefaultHandling, nil)
+    }
 }
 
 private final class WebDAVXMLParser: NSObject, XMLParserDelegate {

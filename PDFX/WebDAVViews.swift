@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 struct OpenedDocument: Identifiable {
     let id = UUID()
     let url: URL
+    /// Remote href when the cached file came from WebDAV; enables upload-back.
+    let href: String?
 }
 
 struct WebDAVAccountsView: View {
@@ -241,6 +243,7 @@ struct WebDAVDirectoryView: View {
     @State private var renameEntry: WebDAVEntry?
     @State private var renameText = ""
     @State private var isImporting = false
+    @State private var showLibraryPicker = false
     @State private var opened: OpenedDocument?
 
     var body: some View {
@@ -293,6 +296,11 @@ struct WebDAVDirectoryView: View {
                         Label("上传 PDF", systemImage: "arrow.up.doc")
                     }
                     Button {
+                        showLibraryPicker = true
+                    } label: {
+                        Label("从 PDFX 文库上传", systemImage: "books.vertical")
+                    }
+                    Button {
                         Task { await load() }
                     } label: {
                         Label("刷新", systemImage: "arrow.clockwise")
@@ -310,7 +318,16 @@ struct WebDAVDirectoryView: View {
         }
         .sheet(item: $opened) { item in
             NavigationStack {
-                PDFViewerView(url: item.url, isModal: true)
+                PDFViewerView(
+                    url: item.url,
+                    isModal: true,
+                    remoteUploadHandler: remoteUploadHandler(for: item)
+                )
+            }
+        }
+        .sheet(isPresented: $showLibraryPicker) {
+            LibraryDocumentPicker { url in
+                Task { await uploadLocal(url) }
             }
         }
         .alert("新建文件夹", isPresented: $showNewFolder) {
@@ -417,11 +434,15 @@ struct WebDAVDirectoryView: View {
         do {
             let client = makeClient()
             let raw = try await client.list(path: href)
-            let current = (href ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            // PROPFIND with Depth: 1 includes the collection itself. Compare
+            // canonical absolute paths instead of href strings so "/dav/" and
+            // "/dav" (or percent-encoded variants) are recognised as the same entry.
+            let currentPath = client.url(for: href).map { WebDAVClient.normalizedPath(of: $0) }
             entries = raw
                 .filter { entry in
-                    let candidate = entry.href.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                    return candidate != current
+                    guard let currentPath,
+                          let entryURL = client.url(for: entry.href) else { return true }
+                    return WebDAVClient.normalizedPath(of: entryURL) != currentPath
                 }
                 .sorted { lhs, rhs in
                     if lhs.isCollection != rhs.isCollection {
@@ -434,6 +455,15 @@ struct WebDAVDirectoryView: View {
         }
     }
 
+    private func remoteUploadHandler(for item: OpenedDocument) -> RemoteDocumentUploadHandler? {
+        guard let href = item.href else { return nil }
+        return { data in
+            let client = self.makeClient()
+            try await client.upload(data: data, to: href)
+            await self.load()
+        }
+    }
+
     private func open(_ entry: WebDAVEntry) async {
         do {
             let client = makeClient()
@@ -441,9 +471,21 @@ struct WebDAVDirectoryView: View {
             let safeName = entry.name.replacingOccurrences(of: "/", with: "_")
             let url = DocumentStore.webDAVCacheDirectory.appendingPathComponent(safeName)
             try data.write(to: url, options: .atomic)
-            opened = OpenedDocument(url: url)
+            opened = OpenedDocument(url: url, href: entry.href)
         } catch {
             errorMessage = "打开失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func uploadLocal(_ url: URL) async {
+        do {
+            let data = try Data(contentsOf: url)
+            let client = makeClient()
+            let target = client.childHref(of: href, name: url.lastPathComponent)
+            try await client.upload(data: data, to: target)
+            await load()
+        } catch {
+            errorMessage = "上传失败：\(error.localizedDescription)"
         }
     }
 
@@ -519,5 +561,58 @@ struct WebDAVDirectoryView: View {
         let base = nsName.deletingPathExtension
         let ext = nsName.pathExtension
         return ext.isEmpty ? "\(base) 副本" : "\(base) 副本.\(ext)"
+    }
+}
+
+struct LibraryDocumentPicker: View {
+    let onPick: @MainActor (URL) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var documents: [DocumentItem] = []
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if documents.isEmpty {
+                    ContentUnavailableView(
+                        "文库中没有 PDF",
+                        systemImage: "doc.richtext",
+                        description: Text("先在 PDFX 文库导入 PDF。")
+                    )
+                } else {
+                    ForEach(documents) { item in
+                        Button {
+                            onPick(item.url)
+                            dismiss()
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.fileName)
+                                    .foregroundStyle(.primary)
+                                Text(folderLabel(for: item.url))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("从 PDFX 文库上传")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .task {
+                documents = DocumentStore.listAllDocuments()
+            }
+        }
+    }
+
+    private func folderLabel(for url: URL) -> String {
+        let base = DocumentStore.documentsDirectory.path
+        guard url.path.hasPrefix(base + "/") else { return "文库" }
+        let relative = String(url.path.dropFirst(base.count + 1))
+        let folder = (relative as NSString).deletingLastPathComponent
+        return folder.isEmpty ? "文库根目录" : folder
     }
 }

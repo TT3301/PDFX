@@ -206,8 +206,10 @@ enum PDFAnnotationService {
         let border = PDFBorder()
         border.lineWidth = lineWidth
         annotation.border = border
-        annotation.startPoint = start
-        annotation.endPoint = end
+        // startPoint/endPoint are in annotation space (relative to bounds.origin);
+        // page coordinates would push the line outside the clipped bounds.
+        annotation.startPoint = CGPoint(x: start.x - rect.minX, y: start.y - rect.minY)
+        annotation.endPoint = CGPoint(x: end.x - rect.minX, y: end.y - rect.minY)
         page.addAnnotation(annotation)
         return annotation
     }

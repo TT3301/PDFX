@@ -10,9 +10,13 @@ struct OutlineItem: Identifiable {
     let depth: Int
 }
 
+/// Uploads the current cached document bytes back to the remote WebDAV href.
+typealias RemoteDocumentUploadHandler = @MainActor (Data) async throws -> Void
+
 @MainActor
 final class PDFViewerModel: ObservableObject {
     let url: URL
+    let remoteUploadHandler: RemoteDocumentUploadHandler?
 
     @Published var document: PDFDocument?
     @Published var isLocked = false
@@ -40,14 +44,18 @@ final class PDFViewerModel: ObservableObject {
     @Published var pageRevision = 0
     @Published var textRuns: [PDFTextRun] = []
     @Published var showTextEditor = false
+    @Published var isUploadingToRemote = false
+    @Published private(set) var hasFormFields = false
 
     weak var pdfView: PDFView?
 
     private var documentPassword: String?
     private var isEncryptedDocument = false
+    private var formBaseline: [String: String] = [:]
 
-    init(url: URL) {
+    init(url: URL, remoteUploadHandler: RemoteDocumentUploadHandler? = nil) {
         self.url = url
+        self.remoteUploadHandler = remoteUploadHandler
         load()
     }
 
@@ -77,7 +85,12 @@ final class PDFViewerModel: ObservableObject {
         isLocked = false
         pageCount = document.pageCount
         outlineItems = buildOutline(document)
-        RecentStore.mark(url)
+        formBaseline = Self.formSnapshot(for: document)
+        hasFormFields = !formBaseline.isEmpty
+        // WebDAV cache files live outside the library and must not pollute recents.
+        if remoteUploadHandler == nil {
+            RecentStore.mark(url)
+        }
     }
 
     func unlock(_ password: String) {
@@ -211,9 +224,17 @@ final class PDFViewerModel: ObservableObject {
         }
     }
 
+    /// Annotation subtypes the user creates; links and form widgets are document
+    /// structure and must survive "clear annotations".
+    private static let removableAnnotationTypes: Set<String> = [
+        "Highlight", "Underline", "StrikeOut", "Text", "FreeText",
+        "Ink", "Square", "Circle", "Line", "Stamp"
+    ]
+
     func clearAnnotationsOnCurrentPage() {
         guard let page = pdfView?.currentPage ?? document?.page(at: currentPageIndex) else { return }
         for annotation in page.annotations {
+            guard let type = annotation.type, Self.removableAnnotationTypes.contains(type) else { continue }
             page.removeAnnotation(annotation)
         }
         save()
@@ -418,7 +439,18 @@ final class PDFViewerModel: ObservableObject {
             let data = try Data(contentsOf: url)
             let textDocument = try PDFiumTextDocument(data: data, password: documentPassword)
             let updated = try textDocument.replaceText(in: run, with: newText, mode: mode)
-            try updated.write(to: url, options: .atomic)
+
+            if isEncryptedDocument, let password = documentPassword, !password.isEmpty {
+                // PDFium emits an unencrypted copy; re-save through PDFKit with the
+                // original password so text edits never drop encryption.
+                guard let updatedDocument = PDFDocument(data: updated) else {
+                    alertMessage = "编辑后无法重新打开 PDF。"
+                    return
+                }
+                try PDFDocumentStore.save(updatedDocument, to: url, password: password)
+            } else {
+                try updated.write(to: url, options: .atomic)
+            }
 
             guard let reloaded = PDFDocument(url: url) else {
                 alertMessage = "编辑后无法重新打开 PDF。"
@@ -450,5 +482,61 @@ final class PDFViewerModel: ObservableObject {
             return
         }
         textRuns = runs
+    }
+
+    // MARK: - WebDAV upload-back
+
+    var canUploadToRemote: Bool {
+        remoteUploadHandler != nil
+    }
+
+    func uploadToRemote() async {
+        guard let remoteUploadHandler else { return }
+        isUploadingToRemote = true
+        defer { isUploadingToRemote = false }
+        do {
+            let data = try Data(contentsOf: url)
+            try await remoteUploadHandler(data)
+            alertMessage = "已上传覆盖到 WebDAV。"
+        } catch {
+            alertMessage = "上传失败：\(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Form fields
+
+    /// Widget values keyed by a stable per-annotation identity.
+    private static func formSnapshot(for document: PDFDocument?) -> [String: String] {
+        guard let document else { return [:] }
+        var snapshot: [String: String] = [:]
+        for pageIndex in 0..<document.pageCount {
+            guard let page = document.page(at: pageIndex) else { continue }
+            for annotation in page.annotations where annotation.type == "Widget" {
+                let key = "\(pageIndex)|\(annotation.fieldName ?? "")|\(Int(annotation.bounds.minX.rounded()))|\(Int(annotation.bounds.minY.rounded()))"
+                if annotation.widgetFieldType == .button {
+                    snapshot[key] = String(annotation.buttonWidgetState.rawValue)
+                } else {
+                    snapshot[key] = annotation.widgetStringValue ?? annotation.contents ?? ""
+                }
+            }
+        }
+        return snapshot
+    }
+
+    func saveForm() {
+        guard hasFormFields else { return }
+        guard save() else { return }
+        formBaseline = Self.formSnapshot(for: document)
+        alertMessage = "表单已保存。"
+    }
+
+    /// Auto-save on exit only when widget values changed since the document opened.
+    func saveFormIfChanged() {
+        guard hasFormFields else { return }
+        let current = Self.formSnapshot(for: document)
+        guard current != formBaseline else { return }
+        if save() {
+            formBaseline = current
+        }
     }
 }
