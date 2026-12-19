@@ -10,7 +10,11 @@
 
 ### 本地文件与阅读
 - 导入 PDF（Files / 分享 / 拖拽）、最近文件、搜索、重命名、复制、删除
-- 本地文件夹：新建文件夹、进入文件夹、向文件夹导入 PDF
+- 系统文件关联：`UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace`，Files 中可见并支持「用 PDFX 打开」；外部 PDF 经 `.onOpenURL` 自动导入文库并打开，导入失败给出提示
+- 本地文件夹：新建、重命名、删除（二次确认）、进入文件夹、向文件夹导入 PDF
+- 文档「移动到…」：可移入任意文件夹或移回文库根目录，重名自动改名不覆盖
+- 搜索检索整个文库（含子文件夹内 PDF），结果行显示所属文件夹
+- 书签按相对文库路径隔离存储，重命名 / 移动 / 文件夹重命名后书签与最近记录自动跟随
 - PDF 阅读：翻页、缩放、目录、书签、全文搜索、夜间模式
 - 密码保护的 PDF 解锁
 
@@ -39,7 +43,7 @@
 - 加密保存 / 移除密码
 
 ### 扫描与 OCR
-- VisionKit 文档扫描 → 生成 PDF
+- VisionKit 文档扫描 → 生成 PDF；进入扫描前检查 `VNDocumentCameraViewController.isSupported`，不支持的设备给出「当前设备不支持文档扫描。」提示
 - 当前页 OCR（Vision，本地离线，中英文）
 
 ### 文本编辑与转换
@@ -58,6 +62,18 @@
 - 默认 HTTPS；自签证书默认拒绝，需手动填写并匹配 SHA-256 指纹
 - 浏览目录、新建文件夹、上传 PDF、下载并打开、删除、重命名、复制
 - 支持 `PROPFIND` / `GET` / `PUT` / `DELETE` / `MKCOL` / `MOVE` / `COPY`
+
+### 单元测试（PDFXTests）
+
+`PDFXTests/` 为 iOS Simulator 单元测试 target（XCTest，全部离线），覆盖：
+
+- `ZipWriterTests`：ZIP 签名、UTF-8 标志位 `0x0800`、CRC32、空/多文件写入
+- `OOXMLWritersTests`：XML 1.0 非法控制符过滤、`DocxWriter` / `XlsxWriter` XML 可解析性、`splitColumns` 分列规则
+- `WebDAVClientTests`：207 Multi-Status 解析、`normalizedPath`、`childHref` 单段编码
+- `DocumentStoreTests`：路径穿越/非法名称校验、`uniqueURL`、`duplicate`、`moveDocument`、书签/最近记录隔离与迁移
+- `PDFCoreTests`：直线注释局部坐标、`SplitSheet.parseRanges`、空数据 PDFium 安全抛错
+
+`.github/workflows/smoke.yml` 会在已启动的 iOS Simulator 上执行 `xcodebuild test`，测试失败即阻断 CI。
 
 ### 明确不做
 - 账号、登录、订阅、内购（不链接 StoreKit）、收据、恢复购买

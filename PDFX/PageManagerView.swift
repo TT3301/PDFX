@@ -248,7 +248,7 @@ struct PageManagerView: View {
                 output.insert(copy, at: offset)
             }
         }
-        let url = DocumentStore.uniqueURL(named: "\(model.title) 提取.pdf")
+        let url = DocumentStore.uniqueURL(named: "\(model.title) 提取.pdf", in: outputDirectory)
         guard output.write(to: url) else {
             errorMessage = "提取页面失败。"
             return
@@ -277,7 +277,7 @@ struct PageManagerView: View {
             errorMessage = "没有可拆分的页面。"
             return
         }
-        let directory = model.url.deletingLastPathComponent()
+        let directory = outputDirectory
         var created = 0
         for (offset, group) in groups.enumerated() {
             let output = PDFDocument()
@@ -294,6 +294,17 @@ struct PageManagerView: View {
         }
         DocumentStore.notifyChange()
         errorMessage = created > 0 ? "已生成 \(created) 个拆分文件。" : "拆分失败。"
+    }
+
+    /// Splits and extracts must land inside the library so they show up right
+    /// away; files opened from the WebDAV cache fall back to the library root.
+    private var outputDirectory: URL {
+        let documents = DocumentStore.documentsDirectory.standardizedFileURL
+        let source = model.url.deletingLastPathComponent().standardizedFileURL
+        if source.path == documents.path || source.path.hasPrefix(documents.path + "/") {
+            return source
+        }
+        return documents
     }
 
     private func merge(_ result: Result<URL, Error>) {

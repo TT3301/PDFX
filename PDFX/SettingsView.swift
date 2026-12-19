@@ -6,25 +6,25 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Storage") {
+                Section("存储") {
                     NavigationLink {
                         WebDAVAccountsView()
                     } label: {
-                        Label("WebDAV Servers", systemImage: "externaldrive")
+                        Label("WebDAV 服务器", systemImage: "externaldrive")
                     }
                 }
 
-                Section("About") {
-                    LabeledContent("Version", value: Self.version)
-                    Text("PDFX keeps documents on this device. No account, no subscription, no third-party cloud.")
+                Section("关于") {
+                    LabeledContent("版本", value: Self.version)
+                    Text("PDFX 将文档保存在本机。无账号、无订阅、无第三方云盘。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Settings")
+            .navigationTitle("设置")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
+                    Button("完成") {
                         dismiss()
                     }
                 }

@@ -74,6 +74,21 @@ jobs:
           ps -p "$PID" -o pid=,comm=
           xcrun simctl io "$UDID" screenshot /tmp/pdfx-launch.png
 
+      - name: Run PDFXTests unit tests
+        run: |
+          set -euo pipefail
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          echo "Testing on simulator: $UDID"
+          xcodebuild \
+            -project PDFX.xcodeproj \
+            -scheme PDFX \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath build-sim \
+            -only-testing:PDFXTests \
+            test 2>&1 | tee unit-tests.log
+
       - name: Upload smoke artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -82,4 +97,5 @@ jobs:
           path: |
             /tmp/pdfx-launch.png
             sim-build.log
+            unit-tests.log
           if-no-files-found: ignore

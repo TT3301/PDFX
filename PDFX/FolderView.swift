@@ -10,6 +10,7 @@ struct FolderView: View {
     @State private var renameItem: DocumentItem?
     @State private var renameText = ""
     @State private var deleteItem: DocumentItem?
+    @State private var moveItem: DocumentItem?
 
     var body: some View {
         List {
@@ -30,6 +31,11 @@ struct FolderView: View {
                             renameText = item.name
                         } label: {
                             Label("重命名", systemImage: "pencil")
+                        }
+                        Button {
+                            moveItem = item
+                        } label: {
+                            Label("移动到…", systemImage: "folder")
                         }
                         ShareLink(item: item.url) {
                             Label("分享", systemImage: "square.and.arrow.up")
@@ -60,6 +66,11 @@ struct FolderView: View {
             allowsMultipleSelection: true
         ) { result in
             importFiles(result)
+        }
+        .sheet(item: $moveItem) { item in
+            MoveDocumentSheet(item: item) { destination in
+                move(item, to: destination)
+            }
         }
         .alert("重命名", isPresented: renameBinding) {
             TextField("文件名", text: $renameText)
@@ -172,6 +183,72 @@ struct FolderView: View {
             errorMessage = "删除失败：\(error.localizedDescription)"
             deleteItem = nil
         }
+    }
+
+    private func move(_ item: DocumentItem, to destination: URL) {
+        do {
+            _ = try DocumentStore.moveDocument(item.url, to: destination)
+            reload()
+        } catch {
+            errorMessage = "移动失败：\(error.localizedDescription)"
+        }
+    }
+}
+
+struct MoveDocumentSheet: View {
+    let item: DocumentItem
+    let onMove: (URL) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var folders: [URL] = []
+
+    private var currentDirectory: URL {
+        item.url.deletingLastPathComponent().standardizedFileURL
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("文库") {
+                    destinationRow(title: "文库根目录", url: DocumentStore.documentsDirectory)
+                }
+                if !folders.isEmpty {
+                    Section("文件夹") {
+                        ForEach(folders, id: \.self) { folder in
+                            destinationRow(title: folder.lastPathComponent, url: folder)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("移动到…")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .onAppear {
+                folders = DocumentStore.listFolders()
+            }
+        }
+    }
+
+    private func destinationRow(title: String, url: URL) -> some View {
+        let isCurrent = url.standardizedFileURL == currentDirectory
+        return Button {
+            onMove(url)
+            dismiss()
+        } label: {
+            HStack {
+                Label(title, systemImage: "folder")
+                Spacer()
+                if isCurrent {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .disabled(isCurrent)
     }
 }
 

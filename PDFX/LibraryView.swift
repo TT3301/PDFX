@@ -1,12 +1,15 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import VisionKit
 
 struct FolderRoute: Hashable {
     let url: URL
 }
 
 struct LibraryView: View {
+    @State private var navigationPath = NavigationPath()
     @State private var documents: [DocumentItem] = []
+    @State private var allDocuments: [DocumentItem] = []
     @State private var folders: [URL] = []
     @State private var recent: [DocumentItem] = []
     @State private var showNewFolder = false
@@ -18,20 +21,41 @@ struct LibraryView: View {
     @State private var renameItem: DocumentItem?
     @State private var renameText = ""
     @State private var deleteItem: DocumentItem?
+    @State private var renameFolderTarget: URL?
+    @State private var renameFolderText = ""
+    @State private var deleteFolderTarget: URL?
+    @State private var moveItem: DocumentItem?
 
     private var filtered: [DocumentItem] {
         guard !searchText.isEmpty else { return documents }
-        return documents.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
+        return allDocuments.filter {
+            $0.name.localizedCaseInsensitiveContains(searchText)
+                || $0.fileName.localizedCaseInsensitiveContains(searchText)
+        }
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $navigationPath) {
             List {
                 if !folders.isEmpty && searchText.isEmpty {
                     Section("文件夹") {
                         ForEach(folders, id: \.self) { folder in
                             NavigationLink(value: FolderRoute(url: folder)) {
                                 Label(folder.lastPathComponent, systemImage: "folder")
+                            }
+                            .contextMenu { folderContextMenu(for: folder) }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    deleteFolderTarget = folder
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                                Button {
+                                    beginRenameFolder(folder)
+                                } label: {
+                                    Label("重命名", systemImage: "pencil")
+                                }
+                                .tint(.blue)
                             }
                         }
                     }
@@ -58,7 +82,7 @@ struct LibraryView: View {
                     } else {
                         ForEach(filtered) { item in
                             NavigationLink(value: item.url) {
-                                row(for: item)
+                                row(for: item, showsFolder: !searchText.isEmpty)
                             }
                             .contextMenu { contextMenu(for: item) }
                         }
@@ -101,7 +125,7 @@ struct LibraryView: View {
                             Label("导入 PDF", systemImage: "doc.badge.plus")
                         }
                         Button {
-                            isShowingScanner = true
+                            startScan()
                         } label: {
                             Label("扫描文档", systemImage: "doc.viewfinder")
                         }
@@ -136,6 +160,11 @@ struct LibraryView: View {
                     }
                 }
             }
+            .sheet(item: $moveItem) { item in
+                MoveDocumentSheet(item: item) { destination in
+                    move(item, to: destination)
+                }
+            }
             .fullScreenCover(isPresented: $isShowingScanner) {
                 DocumentScannerView { images in
                     isShowingScanner = false
@@ -157,6 +186,15 @@ struct LibraryView: View {
                     performRename()
                 }
             }
+            .alert("重命名文件夹", isPresented: renameFolderBinding) {
+                TextField("文件夹名称", text: $renameFolderText)
+                Button("取消", role: .cancel) {
+                    renameFolderTarget = nil
+                }
+                Button("确定") {
+                    performRenameFolder()
+                }
+            }
             .confirmationDialog("删除这个 PDF？", isPresented: deleteBinding, titleVisibility: .visible) {
                 Button("删除", role: .destructive) {
                     performDelete()
@@ -166,6 +204,16 @@ struct LibraryView: View {
                 }
             } message: {
                 Text(deleteItem?.fileName ?? "")
+            }
+            .confirmationDialog("删除这个文件夹？", isPresented: deleteFolderBinding, titleVisibility: .visible) {
+                Button("删除", role: .destructive) {
+                    performDeleteFolder()
+                }
+                Button("取消", role: .cancel) {
+                    deleteFolderTarget = nil
+                }
+            } message: {
+                Text("将删除文件夹「\(deleteFolderTarget?.lastPathComponent ?? "")」及其中所有文档。")
             }
             .alert("提示", isPresented: errorBinding) {
                 Button("好", role: .cancel) {}
@@ -178,6 +226,9 @@ struct LibraryView: View {
             .onReceive(NotificationCenter.default.publisher(for: .pdfxLibraryDidChange)) { _ in
                 reload()
             }
+            .onOpenURL { url in
+                openExternalDocument(url)
+            }
         }
     }
 
@@ -187,6 +238,17 @@ struct LibraryView: View {
             set: { newValue in
                 if !newValue {
                     renameItem = nil
+                }
+            }
+        )
+    }
+
+    private var renameFolderBinding: Binding<Bool> {
+        Binding(
+            get: { renameFolderTarget != nil },
+            set: { newValue in
+                if !newValue {
+                    renameFolderTarget = nil
                 }
             }
         )
@@ -203,6 +265,17 @@ struct LibraryView: View {
         )
     }
 
+    private var deleteFolderBinding: Binding<Bool> {
+        Binding(
+            get: { deleteFolderTarget != nil },
+            set: { newValue in
+                if !newValue {
+                    deleteFolderTarget = nil
+                }
+            }
+        )
+    }
+
     private var errorBinding: Binding<Bool> {
         Binding(
             get: { errorMessage != nil },
@@ -214,12 +287,18 @@ struct LibraryView: View {
         )
     }
 
-    private func row(for item: DocumentItem) -> some View {
+    private func row(for item: DocumentItem, showsFolder: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Label(item.fileName, systemImage: "doc.richtext")
-            Text(item.modified, style: .date)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if showsFolder {
+                Text(folderLabel(for: item.url))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(item.modified, style: .date)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -230,6 +309,11 @@ struct LibraryView: View {
             renameText = item.name
         } label: {
             Label("重命名", systemImage: "pencil")
+        }
+        Button {
+            moveItem = item
+        } label: {
+            Label("移动到…", systemImage: "folder")
         }
         Button {
             duplicate(item)
@@ -247,10 +331,64 @@ struct LibraryView: View {
         }
     }
 
+    @ViewBuilder
+    private func folderContextMenu(for folder: URL) -> some View {
+        Button {
+            beginRenameFolder(folder)
+        } label: {
+            Label("重命名文件夹", systemImage: "pencil")
+        }
+        Button(role: .destructive) {
+            deleteFolderTarget = folder
+        } label: {
+            Label("删除文件夹", systemImage: "trash")
+        }
+    }
+
+    private func folderLabel(for url: URL) -> String {
+        let base = DocumentStore.documentsDirectory.standardizedFileURL.path
+        let path = url.standardizedFileURL.path
+        guard path.hasPrefix(base + "/") else { return "文库" }
+        let relative = String(path.dropFirst(base.count + 1))
+        let folder = (relative as NSString).deletingLastPathComponent
+        return folder.isEmpty ? "文库根目录" : folder
+    }
+
     private func reload() {
         folders = DocumentStore.listFolders()
         documents = DocumentStore.listDocuments()
+        allDocuments = DocumentStore.listAllDocuments()
         recent = RecentStore.items()
+    }
+
+    private func startScan() {
+        guard VNDocumentCameraViewController.isSupported else {
+            errorMessage = "当前设备不支持文档扫描。"
+            return
+        }
+        isShowingScanner = true
+    }
+
+    private func openExternalDocument(_ url: URL) {
+        let base = DocumentStore.documentsDirectory.standardizedFileURL.path
+        let path = url.standardizedFileURL.path
+        if path.hasPrefix(base + "/") {
+            navigate(to: url)
+            return
+        }
+        do {
+            let imported = try DocumentStore.importDocument(from: url)
+            reload()
+            navigate(to: imported)
+        } catch {
+            errorMessage = "打开失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func navigate(to url: URL) {
+        var path = NavigationPath()
+        path.append(url)
+        navigationPath = path
     }
 
     private func importFiles(_ result: Result<[URL], Error>) {
@@ -276,6 +414,11 @@ struct LibraryView: View {
         }
     }
 
+    private func beginRenameFolder(_ folder: URL) {
+        renameFolderTarget = folder
+        renameFolderText = folder.lastPathComponent
+    }
+
     private func performRename() {
         guard let item = renameItem else { return }
         do {
@@ -285,6 +428,18 @@ struct LibraryView: View {
         } catch {
             errorMessage = "重命名失败：\(error.localizedDescription)"
             renameItem = nil
+        }
+    }
+
+    private func performRenameFolder() {
+        guard let folder = renameFolderTarget else { return }
+        do {
+            _ = try DocumentStore.renameFolder(folder, to: renameFolderText)
+            renameFolderTarget = nil
+            reload()
+        } catch {
+            errorMessage = "重命名失败：\(error.localizedDescription)"
+            renameFolderTarget = nil
         }
     }
 
@@ -300,12 +455,33 @@ struct LibraryView: View {
         }
     }
 
+    private func performDeleteFolder() {
+        guard let folder = deleteFolderTarget else { return }
+        do {
+            try DocumentStore.delete(folder)
+            deleteFolderTarget = nil
+            reload()
+        } catch {
+            errorMessage = "删除失败：\(error.localizedDescription)"
+            deleteFolderTarget = nil
+        }
+    }
+
     private func duplicate(_ item: DocumentItem) {
         do {
             _ = try DocumentStore.duplicate(item.url)
             reload()
         } catch {
             errorMessage = "复制失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func move(_ item: DocumentItem, to destination: URL) {
+        do {
+            _ = try DocumentStore.moveDocument(item.url, to: destination)
+            reload()
+        } catch {
+            errorMessage = "移动失败：\(error.localizedDescription)"
         }
     }
 }

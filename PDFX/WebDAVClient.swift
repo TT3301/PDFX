@@ -223,7 +223,7 @@ final class WebDAVSessionDelegate: NSObject, URLSessionDelegate, @unchecked Send
     }
 }
 
-private final class WebDAVXMLParser: NSObject, XMLParserDelegate {
+final class WebDAVXMLParser: NSObject, XMLParserDelegate {
     private var entries: [WebDAVEntry] = []
     private var href = ""
     private var displayName = ""
