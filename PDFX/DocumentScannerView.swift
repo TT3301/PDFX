@@ -19,7 +19,7 @@ struct DocumentScannerView: UIViewControllerRepresentable {
 
     func updateUIViewController(_ uiViewController: VNDocumentCameraViewController, context: Context) {}
 
-    final class Coordinator: NSObject, VNDocumentCameraViewControllerDelegate {
+    final class Coordinator: NSObject, VNDocumentCameraViewControllerDelegate, @unchecked Sendable {
         let parent: DocumentScannerView
 
         init(_ parent: DocumentScannerView) {

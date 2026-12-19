@@ -122,30 +122,31 @@ final class PDFViewerModel: ObservableObject {
 
     private func buildOutline(_ document: PDFDocument) -> [OutlineItem] {
         var items: [OutlineItem] = []
-        func walk(_ outline: PDFOutline, depth: Int) {
-            for index in 0..<outline.numberOfChildren {
-                guard let child = outline.child(at: index) else { continue }
-                var destination = child.destination
-                if destination == nil, let action = child.action as? PDFActionGoTo {
-                    destination = action.destination
-                }
-                if let page = destination?.page {
-                    let pageIndex = document.index(for: page)
-                    if pageIndex >= 0 && pageIndex < document.pageCount {
-                        items.append(OutlineItem(
-                            label: child.label ?? "未命名章节",
-                            pageIndex: pageIndex,
-                            depth: depth
-                        ))
-                    }
-                }
-                walk(child, depth: depth + 1)
-            }
-        }
         if let root = document.outlineRoot {
-            walk(root, depth: 0)
+            walkOutline(root, document: document, depth: 0, items: &items)
         }
         return items
+    }
+
+    private func walkOutline(_ outline: PDFOutline, document: PDFDocument, depth: Int, items: inout [OutlineItem]) {
+        for index in 0..<outline.numberOfChildren {
+            guard let child = outline.child(at: index) else { continue }
+            var destination = child.destination
+            if destination == nil, let action = child.action as? PDFActionGoTo {
+                destination = action.destination
+            }
+            if let page = destination?.page {
+                let pageIndex = document.index(for: page)
+                if pageIndex >= 0 && pageIndex < document.pageCount {
+                    items.append(OutlineItem(
+                        label: child.label ?? "未命名章节",
+                        pageIndex: pageIndex,
+                        depth: depth
+                    ))
+                }
+            }
+            walkOutline(child, document: document, depth: depth + 1, items: &items)
+        }
     }
 
     func performSearch(_ query: String) {
