@@ -29,48 +29,79 @@ enum ScanService {
     }
 }
 
-@MainActor
 enum ConversionService {
-    enum Format {
+    enum Format: Sendable {
         case word
         case excel
     }
 
-    static func convert(document: PDFDocument, title: String, format: Format) async throws -> URL {
-        let text = try await extractText(from: document)
-        let data: Data
-        let ext: String
-        switch format {
-        case .word:
-            data = DocxWriter.makeDocument(from: text)
-            ext = "docx"
-        case .excel:
-            data = XlsxWriter.makeWorkbook(from: text)
-            ext = "xlsx"
+    enum ConversionError: LocalizedError {
+        case openFailed
+        case locked
+
+        var errorDescription: String? {
+            switch self {
+            case .openFailed:
+                return "无法打开该 PDF。"
+            case .locked:
+                return "该 PDF 已加密，需要密码才能转换。"
+            }
         }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(title).\(ext)")
-        try data.write(to: url, options: .atomic)
-        return url
     }
 
-    static func extractText(from document: PDFDocument) async throws -> String {
-        var pages: [String] = []
-        for index in 0..<document.pageCount {
-            guard let page = document.page(at: index) else { continue }
-            let direct = (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !direct.isEmpty {
-                pages.append(direct)
-                continue
+    /// Runs entirely off the main actor: the PDF is reopened from disk inside a
+    /// detached task so large documents never block the reader UI.
+    static func convert(url: URL, password: String?, title: String, format: Format) async throws -> URL {
+        try await Task.detached(priority: .userInitiated) { () throws -> URL in
+            guard let document = PDFDocument(url: url) else { throw ConversionError.openFailed }
+            if document.isLocked {
+                guard let password, !password.isEmpty, document.unlock(withPassword: password) else {
+                    throw ConversionError.locked
+                }
             }
-            let image = page.thumbnail(of: CGSize(width: 1600, height: 2000), for: .mediaBox)
-            if let cgImage = image.cgImage {
-                let recognized = try await OCRService.recognizeText(in: cgImage)
-                pages.append(recognized)
-            } else {
-                pages.append("")
+            var pages: [String] = []
+            for index in 0..<document.pageCount {
+                if Task.isCancelled { throw CancellationError() }
+                guard let page = document.page(at: index) else { continue }
+                let direct = (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !direct.isEmpty {
+                    pages.append(direct)
+                    continue
+                }
+                let image = page.thumbnail(of: CGSize(width: 1600, height: 2000), for: .mediaBox)
+                if let cgImage = image.cgImage {
+                    let recognized = try await OCRService.recognizeText(in: cgImage)
+                    pages.append(recognized)
+                } else {
+                    pages.append("")
+                }
             }
-        }
-        return pages.joined(separator: "\n\n")
+            let text = pages.joined(separator: "\n\n")
+            let data: Data
+            let ext: String
+            switch format {
+            case .word:
+                data = DocxWriter.makeDocument(from: text)
+                ext = "docx"
+            case .excel:
+                data = XlsxWriter.makeWorkbook(from: text)
+                ext = "xlsx"
+            }
+            let output = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(ConversionService.safeFileName(title)).\(ext)")
+            try data.write(to: output, options: .atomic)
+            return output
+        }.value
+    }
+
+    /// Replaces path separators so titles can never escape the temp directory.
+    static func safeFileName(_ title: String) -> String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = trimmed
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: ":", with: "_")
+            .replacingOccurrences(of: "\\", with: "_")
+            .replacingOccurrences(of: "\0", with: "_")
+        return cleaned.isEmpty ? "PDFX" : cleaned
     }
 }

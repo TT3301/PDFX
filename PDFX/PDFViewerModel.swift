@@ -27,8 +27,10 @@ final class PDFViewerModel: ObservableObject {
     @Published var isNightMode = false
     @Published var annotationTool: AnnotationTool = .select
     @Published var annotationColor: UIColor = .systemYellow
+    @Published var annotationLineWidth: CGFloat = 2.5
     @Published var alertMessage: String?
     @Published var searchResults: [PDFSelection] = []
+    @Published var isSearching = false
     @Published var showSearch = false
     @Published var showOutline = false
     @Published var showBookmarks = false
@@ -52,6 +54,8 @@ final class PDFViewerModel: ObservableObject {
     private var documentPassword: String?
     private var isEncryptedDocument = false
     private var formBaseline: [String: String] = [:]
+    private var searchTask: Task<[SearchHit], Never>?
+    private var searchGeneration = 0
 
     init(url: URL, remoteUploadHandler: RemoteDocumentUploadHandler? = nil) {
         self.url = url
@@ -165,11 +169,57 @@ final class PDFViewerModel: ObservableObject {
     }
 
     func performSearch(_ query: String) {
-        guard let document, !query.isEmpty else {
+        searchTask?.cancel()
+        searchTask = nil
+        searchGeneration += 1
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard self.document != nil, !trimmed.isEmpty else {
             searchResults = []
+            isSearching = false
             return
         }
-        searchResults = document.findString(query, withOptions: [.caseInsensitive])
+        let generation = searchGeneration
+        let url = self.url
+        let password = isEncryptedDocument ? documentPassword : nil
+        searchResults = []
+        isSearching = true
+        // Searching a large PDF must not block the main thread, so run it on a
+        // private PDFDocument and map the hits back to the live document.
+        let task = Task.detached(priority: .userInitiated) { () -> [SearchHit] in
+            guard let background = PDFDocument(url: url) else { return [] }
+            if background.isLocked {
+                guard let password, background.unlock(withPassword: password) else { return [] }
+            }
+            if Task.isCancelled { return [] }
+            let found = background.findString(trimmed, withOptions: [.caseInsensitive])
+            var hits: [SearchHit] = []
+            for selection in found {
+                if Task.isCancelled { return [] }
+                guard let page = selection.pages.first else { continue }
+                let pageIndex = background.index(for: page)
+                guard pageIndex >= 0 else { continue }
+                let range = selection.range(at: 0, on: page)
+                guard range.location != NSNotFound else { continue }
+                hits.append(SearchHit(pageIndex: pageIndex, range: range))
+            }
+            return hits
+        }
+        searchTask = task
+        Task { [weak self] in
+            let hits = await task.value
+            guard let self, self.searchGeneration == generation else { return }
+            guard let current = self.document else {
+                self.searchResults = []
+                self.isSearching = false
+                return
+            }
+            self.searchResults = hits.compactMap { hit in
+                guard hit.pageIndex >= 0, hit.pageIndex < current.pageCount,
+                      let page = current.page(at: hit.pageIndex) else { return nil }
+                return page.selection(for: hit.range)
+            }
+            self.isSearching = false
+        }
     }
 
     func go(to selection: PDFSelection) {
@@ -179,8 +229,17 @@ final class PDFViewerModel: ObservableObject {
 
     func selectAnnotationTool(_ tool: AnnotationTool) {
         if tool.isMarkup {
+            // Markup is applied to the current text selection right away and
+            // always starts from the highlighter yellow preset.
+            annotationColor = .systemYellow
             applyMarkup(tool)
+        } else if tool == .select {
+            annotationTool = .select
         } else {
+            if annotationTool != tool {
+                annotationColor = tool.defaultColor
+                annotationLineWidth = tool.defaultLineWidth
+            }
             annotationTool = tool
         }
     }
@@ -242,7 +301,7 @@ final class PDFViewerModel: ObservableObject {
     }
 
     func addTextAnnotation(viewPoint: CGPoint, text: String, isNote: Bool) {
-        guard let pdfView, let page = pdfView.currentPage, !text.isEmpty else { return }
+        guard let pdfView, !text.isEmpty, let page = pdfView.page(for: viewPoint, nearest: true) else { return }
         let point = pdfView.convert(viewPoint, to: page)
         if isNote {
             PDFAnnotationService.addNote(at: point, page: page, text: text)
@@ -250,20 +309,23 @@ final class PDFViewerModel: ObservableObject {
             PDFAnnotationService.addFreeText(at: point, page: page, text: text, color: annotationColor)
         }
         save()
+        pageRevision += 1
     }
 
     func addInk(viewStrokes: [[CGPoint]]) {
-        guard let pdfView, let page = pdfView.currentPage else { return }
+        guard let pdfView, let first = viewStrokes.first?.first,
+              let page = pdfView.page(for: first, nearest: true) else { return }
         let strokes = viewStrokes.map { stroke in
             stroke.map { pdfView.convert($0, to: page) }
         }
-        if PDFAnnotationService.addInk(strokes: strokes, page: page, color: annotationColor, lineWidth: 2) != nil {
+        if PDFAnnotationService.addInk(strokes: strokes, page: page, color: annotationColor, lineWidth: annotationLineWidth) != nil {
             save()
+            pageRevision += 1
         }
     }
 
     func addShape(tool: AnnotationTool, start: CGPoint, end: CGPoint) {
-        guard let pdfView, let page = pdfView.currentPage else { return }
+        guard let pdfView, let page = pdfView.page(for: start, nearest: true) else { return }
         let first = pdfView.convert(start, to: page)
         let second = pdfView.convert(end, to: page)
         let rect = CGRect(
@@ -274,19 +336,33 @@ final class PDFViewerModel: ObservableObject {
         )
         switch tool {
         case .rectangle:
-            PDFAnnotationService.addShape(type: .square, rect: rect, page: page, color: annotationColor, lineWidth: 2)
+            PDFAnnotationService.addShape(type: .square, rect: rect, page: page, color: annotationColor, lineWidth: annotationLineWidth)
         case .ellipse:
-            PDFAnnotationService.addShape(type: .circle, rect: rect, page: page, color: annotationColor, lineWidth: 2)
+            PDFAnnotationService.addShape(type: .circle, rect: rect, page: page, color: annotationColor, lineWidth: annotationLineWidth)
         case .line:
-            PDFAnnotationService.addLine(from: first, to: second, page: page, color: annotationColor, lineWidth: 2)
+            PDFAnnotationService.addLine(from: first, to: second, page: page, color: annotationColor, lineWidth: annotationLineWidth)
         default:
             return
         }
         save()
+        pageRevision += 1
+    }
+
+    /// Removes a single user annotation under the tap. Links and form widgets
+    /// are document structure and stay untouched.
+    func deleteAnnotation(atViewPoint viewPoint: CGPoint) {
+        guard let pdfView, let page = pdfView.page(for: viewPoint, nearest: true) else { return }
+        let point = pdfView.convert(viewPoint, to: page)
+        guard let annotation = page.annotation(at: point),
+              let type = annotation.type,
+              Self.removableAnnotationTypes.contains(type) else { return }
+        page.removeAnnotation(annotation)
+        save()
+        pageRevision += 1
     }
 
     func addSignature(viewStrokes: [[CGPoint]], at viewPoint: CGPoint) {
-        guard let pdfView, let page = pdfView.currentPage else { return }
+        guard let pdfView, let page = pdfView.page(for: viewPoint, nearest: true) else { return }
         let origin = pdfView.convert(viewPoint, to: page)
         let allPoints = viewStrokes.flatMap { $0 }
         guard let first = allPoints.first else { return }
@@ -313,6 +389,7 @@ final class PDFViewerModel: ObservableObject {
         }
         if PDFAnnotationService.addInk(strokes: pageStrokes, page: page, color: .black, lineWidth: 2) != nil {
             save()
+            pageRevision += 1
         }
     }
 
@@ -344,7 +421,8 @@ final class PDFViewerModel: ObservableObject {
             alertMessage = "没有可导出的文本。"
             return
         }
-        let output = FileManager.default.temporaryDirectory.appendingPathComponent("\(title).txt")
+        let output = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(ConversionService.safeFileName(title)).txt")
         do {
             try text.write(to: output, atomically: true, encoding: .utf8)
             shareItems = [output]
@@ -382,16 +460,26 @@ final class PDFViewerModel: ObservableObject {
 
     func runOCR() {
         guard let page = pdfView?.currentPage ?? document?.page(at: currentPageIndex) else { return }
+        let resolvedIndex = document?.index(for: page) ?? -1
+        let totalPages = document?.pageCount ?? 0
+        let pageIndex = (resolvedIndex >= 0 && resolvedIndex < totalPages) ? resolvedIndex : currentPageIndex
+        let url = self.url
+        let password = isEncryptedDocument ? documentPassword : nil
         isOCRRunning = true
-        let image = page.thumbnail(of: CGSize(width: 1600, height: 2000), for: .mediaBox)
-        guard let cgImage = image.cgImage else {
-            isOCRRunning = false
-            alertMessage = "无法渲染当前页面。"
-            return
-        }
         Task {
             do {
-                let text = try await OCRService.recognizeText(in: cgImage)
+                let text = try await Task.detached(priority: .userInitiated) { () throws -> String in
+                    guard let background = PDFDocument(url: url) else { throw OCRServiceError.invalidImage }
+                    if background.isLocked {
+                        guard let password, background.unlock(withPassword: password) else {
+                            throw OCRServiceError.invalidImage
+                        }
+                    }
+                    guard let target = background.page(at: pageIndex) else { throw OCRServiceError.invalidImage }
+                    let image = target.thumbnail(of: CGSize(width: 1600, height: 2000), for: .mediaBox)
+                    guard let cgImage = image.cgImage else { throw OCRServiceError.invalidImage }
+                    return try await OCRService.recognizeText(in: cgImage)
+                }.value
                 self.ocrText = text.isEmpty ? "没有识别到文字。" : text
                 self.showOCRResult = true
             } catch {
@@ -402,12 +490,14 @@ final class PDFViewerModel: ObservableObject {
     }
 
     func convert(format: ConversionService.Format) {
-        guard let document else { return }
+        guard document != nil else { return }
         isConverting = true
+        let url = self.url
+        let password = isEncryptedDocument ? documentPassword : nil
         let title = self.title
         Task {
             do {
-                let output = try await ConversionService.convert(document: document, title: title, format: format)
+                let output = try await ConversionService.convert(url: url, password: password, title: title, format: format)
                 self.shareItems = [output]
                 self.showShareSheet = true
             } catch {
@@ -420,7 +510,26 @@ final class PDFViewerModel: ObservableObject {
     func refreshPages() {
         pageCount = document?.pageCount ?? 0
         currentPageIndex = min(currentPageIndex, max(pageCount - 1, 0))
+        let validBookmarks = bookmarks.filter { $0 >= 0 && $0 < pageCount }
+        if validBookmarks != bookmarks {
+            bookmarks = validBookmarks
+            BookmarkStore.replace(validBookmarks, for: url)
+        }
         pageRevision += 1
+    }
+
+    /// Renders one page off the main thread; used by the lazy page manager grid.
+    func thumbnailData(forPageAt index: Int, size: CGSize) async -> Data? {
+        let url = self.url
+        let password = isEncryptedDocument ? documentPassword : nil
+        return await Task.detached(priority: .userInitiated) { () -> Data? in
+            guard let background = PDFDocument(url: url) else { return nil }
+            if background.isLocked {
+                guard let password, background.unlock(withPassword: password) else { return nil }
+            }
+            guard let page = background.page(at: index) else { return nil }
+            return page.thumbnail(of: size, for: .mediaBox).pngData()
+        }.value
     }
 
     func loadTextRuns() {
@@ -494,6 +603,8 @@ final class PDFViewerModel: ObservableObject {
         guard let remoteUploadHandler else { return }
         isUploadingToRemote = true
         defer { isUploadingToRemote = false }
+        // Form values are only in memory until saved; flush them before upload.
+        saveFormIfChanged()
         do {
             let data = try Data(contentsOf: url)
             try await remoteUploadHandler(data)
@@ -539,4 +650,10 @@ final class PDFViewerModel: ObservableObject {
             formBaseline = current
         }
     }
+}
+
+/// Background search hit mapped onto the live document by page index and range.
+struct SearchHit: Sendable {
+    let pageIndex: Int
+    let range: NSRange
 }

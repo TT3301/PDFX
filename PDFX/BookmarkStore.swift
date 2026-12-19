@@ -28,4 +28,9 @@ enum BookmarkStore {
         UserDefaults.standard.set(pages, forKey: key(for: url))
         return pages
     }
+
+    /// Persists a filtered bookmark list after page deletions.
+    static func replace(_ pages: [Int], for url: URL) {
+        UserDefaults.standard.set(pages, forKey: key(for: url))
+    }
 }

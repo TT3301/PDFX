@@ -9,8 +9,10 @@ struct PageManagerView: View {
 
     @State private var selected: Set<Int> = []
     @State private var thumbnails: [Int: UIImage] = [:]
+    @State private var loadedRevision = -1
     @State private var pageCount = 0
     @State private var showMergeImporter = false
+    @State private var showSplitSheet = false
     @State private var errorMessage: String?
 
     private let columns = [GridItem(.adaptive(minimum: 100), spacing: 12)]
@@ -44,6 +46,9 @@ struct PageManagerView: View {
                         .onTapGesture {
                             toggle(index)
                         }
+                        .task(id: model.pageRevision) {
+                            await loadThumbnail(for: index)
+                        }
                     }
                 }
                 .padding()
@@ -51,13 +56,9 @@ struct PageManagerView: View {
             .navigationTitle("页面管理")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
+                    Button("完成") {
                         model.refreshPages()
-                        model.save()
                         dismiss()
                     }
                 }
@@ -68,8 +69,16 @@ struct PageManagerView: View {
             .onAppear {
                 reload()
             }
+            .onDisappear {
+                model.refreshPages()
+            }
             .fileImporter(isPresented: $showMergeImporter, allowedContentTypes: [.pdf]) { result in
                 merge(result)
+            }
+            .sheet(isPresented: $showSplitSheet) {
+                SplitSheet(pageCount: pageCount) { request in
+                    split(request)
+                }
             }
             .alert("提示", isPresented: errorBinding) {
                 Button("好", role: .cancel) {}
@@ -102,6 +111,7 @@ struct PageManagerView: View {
                 toolButton("plus.rectangle", "插页") { insertBlank() }
                 toolButton("square.and.arrow.up", "提取") { extractSelected() }
                 toolButton("doc.badge.plus", "合并") { showMergeImporter = true }
+                toolButton("scissors", "拆分") { showSplitSheet = true }
             }
             .padding(.horizontal)
             .padding(.vertical, 10)
@@ -129,16 +139,25 @@ struct PageManagerView: View {
         }
     }
 
+    /// Thumbnails are rendered lazily per cell on a background task and cached
+    /// per page revision; every mutation bumps the revision to invalidate them.
+    @MainActor
+    private func loadThumbnail(for index: Int) async {
+        if loadedRevision != model.pageRevision {
+            loadedRevision = model.pageRevision
+            thumbnails = [:]
+        }
+        guard thumbnails[index] == nil else { return }
+        guard let data = await model.thumbnailData(forPageAt: index, size: CGSize(width: 140, height: 180)),
+              let image = UIImage(data: data) else { return }
+        guard loadedRevision == model.pageRevision else { return }
+        thumbnails[index] = image
+    }
+
     private func reload() {
         guard let document = model.document else { return }
+        model.refreshPages()
         pageCount = document.pageCount
-        var images: [Int: UIImage] = [:]
-        for index in 0..<document.pageCount {
-            if let page = document.page(at: index) {
-                images[index] = page.thumbnail(of: CGSize(width: 140, height: 180), for: .mediaBox)
-            }
-        }
-        thumbnails = images
         selected = selected.filter { $0 < document.pageCount }
     }
 
@@ -238,6 +257,45 @@ struct PageManagerView: View {
         errorMessage = "已提取为：\(url.lastPathComponent)"
     }
 
+    private func split(_ request: SplitSheet.SplitRequest) {
+        guard let document = model.document else { return }
+        let groups: [[Int]]
+        switch request {
+        case .every(let pagesPerFile):
+            var chunks: [[Int]] = []
+            var start = 0
+            while start < document.pageCount {
+                let end = min(start + pagesPerFile, document.pageCount)
+                chunks.append(Array(start..<end))
+                start = end
+            }
+            groups = chunks
+        case .ranges(let ranges):
+            groups = ranges
+        }
+        guard !groups.isEmpty else {
+            errorMessage = "没有可拆分的页面。"
+            return
+        }
+        let directory = model.url.deletingLastPathComponent()
+        var created = 0
+        for (offset, group) in groups.enumerated() {
+            let output = PDFDocument()
+            for (position, pageIndex) in group.enumerated() {
+                if let page = document.page(at: pageIndex), let copy = page.copy() as? PDFPage {
+                    output.insert(copy, at: position)
+                }
+            }
+            let name = "\(model.title) 拆分 \(offset + 1).pdf"
+            let url = DocumentStore.uniqueURL(named: name, in: directory)
+            if output.write(to: url) {
+                created += 1
+            }
+        }
+        DocumentStore.notifyChange()
+        errorMessage = created > 0 ? "已生成 \(created) 个拆分文件。" : "拆分失败。"
+    }
+
     private func merge(_ result: Result<URL, Error>) {
         guard let document = model.document else { return }
         do {
@@ -262,5 +320,160 @@ struct PageManagerView: View {
         } catch {
             errorMessage = "合并失败：\(error.localizedDescription)"
         }
+    }
+}
+
+struct SplitSheet: View {
+    enum SplitRequest {
+        case every(Int)
+        case ranges([[Int]])
+    }
+
+    enum Mode: String, CaseIterable, Identifiable {
+        case everyN
+        case customRanges
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .everyN: return "每 N 页拆分"
+            case .customRanges: return "自定义页码区间"
+            }
+        }
+    }
+
+    enum SplitError: LocalizedError {
+        case empty
+        case invalidToken(String)
+        case emptyRange
+
+        var errorDescription: String? {
+            switch self {
+            case .empty:
+                return "请输入页码区间，例如 1-3, 4-6。"
+            case .invalidToken(let token):
+                return "页码区间无效：\(token)"
+            case .emptyRange:
+                return "拆分区间不能为空。"
+            }
+        }
+    }
+
+    let pageCount: Int
+    let onConfirm: (SplitRequest) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var mode: Mode = .everyN
+    @State private var everyNText = "1"
+    @State private var rangesText = ""
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("拆分方式", selection: $mode) {
+                        ForEach(Mode.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                switch mode {
+                case .everyN:
+                    Section {
+                        TextField("每份页数", text: $everyNText)
+                            .keyboardType(.numberPad)
+                    } header: {
+                        Text("每 N 页拆分")
+                    } footer: {
+                        Text("共 \(pageCount) 页，将按每份 N 页生成多份 PDF。")
+                    }
+                case .customRanges:
+                    Section {
+                        TextField("例如 1-3, 4-6", text: $rangesText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    } header: {
+                        Text("自定义页码区间")
+                    } footer: {
+                        Text("页码从 1 开始，最大 \(pageCount) 页；区间之间用逗号分隔，单个页码可直接写数字。")
+                    }
+                }
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("拆分 PDF")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("拆分") { confirm() }
+                }
+            }
+        }
+    }
+
+    private func confirm() {
+        switch mode {
+        case .everyN:
+            let trimmed = everyNText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let value = Int(trimmed), value >= 1 else {
+                errorMessage = "请输入大于 0 的整数 N。"
+                return
+            }
+            guard value <= pageCount else {
+                errorMessage = "每份页数不能超过总页数（\(pageCount) 页）。"
+                return
+            }
+            onConfirm(.every(value))
+            dismiss()
+        case .customRanges:
+            do {
+                let ranges = try Self.parseRanges(rangesText, pageCount: pageCount)
+                onConfirm(.ranges(ranges))
+                dismiss()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    static func parseRanges(_ input: String, pageCount: Int) throws -> [[Int]] {
+        let normalized = input.replacingOccurrences(of: "，", with: ",")
+        let tokens = normalized
+            .split(separator: ",", omittingEmptySubsequences: false)
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !tokens.isEmpty else { throw SplitError.empty }
+        var groups: [[Int]] = []
+        for token in tokens {
+            let parts = token
+                .split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            if parts.count == 1 {
+                guard let page = Int(parts[0]), page >= 1, page <= pageCount else {
+                    throw SplitError.invalidToken(token)
+                }
+                groups.append([page - 1])
+            } else if parts.count == 2 {
+                guard let start = Int(parts[0]), let end = Int(parts[1]),
+                      start >= 1, end <= pageCount, start <= end else {
+                    throw SplitError.invalidToken(token)
+                }
+                groups.append(Array((start - 1)...(end - 1)))
+            } else {
+                throw SplitError.invalidToken(token)
+            }
+        }
+        guard groups.allSatisfy({ !$0.isEmpty }) else { throw SplitError.emptyRange }
+        return groups
     }
 }

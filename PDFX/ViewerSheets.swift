@@ -9,7 +9,13 @@ struct SearchSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if model.searchResults.isEmpty && !query.isEmpty {
+                if model.isSearching {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("正在搜索…")
+                            .foregroundStyle(.secondary)
+                    }
+                } else if model.searchResults.isEmpty && !query.isEmpty {
                     Text("没有找到匹配结果。")
                         .foregroundStyle(.secondary)
                 }
@@ -40,6 +46,7 @@ struct SearchSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("搜索") { model.performSearch(query) }
+                        .disabled(model.isSearching)
                 }
             }
         }

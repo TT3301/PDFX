@@ -28,7 +28,7 @@ struct ZipWriter {
 
             output.appendLE(UInt32(0x04034b50))
             output.appendLE(UInt16(20))
-            output.appendLE(UInt16(0))
+            output.appendLE(UInt16(0x0800))
             output.appendLE(UInt16(0))
             output.appendLE(UInt16(0))
             output.appendLE(UInt16(33))
@@ -43,7 +43,7 @@ struct ZipWriter {
             central.appendLE(UInt32(0x02014b50))
             central.appendLE(UInt16(20))
             central.appendLE(UInt16(20))
-            central.appendLE(UInt16(0))
+            central.appendLE(UInt16(0x0800))
             central.appendLE(UInt16(0))
             central.appendLE(UInt16(0))
             central.appendLE(UInt16(33))

@@ -82,6 +82,11 @@ struct AnnotationLayer: View {
                         if distance < 10 {
                             onTap(value.location)
                         }
+                    case .eraser:
+                        let distance = hypot(value.translation.width, value.translation.height)
+                        if distance < 12 {
+                            model.deleteAnnotation(atViewPoint: value.location)
+                        }
                     default:
                         break
                     }
@@ -102,7 +107,7 @@ struct AnnotationLayer: View {
                     path.addLine(to: point)
                 }
             }
-            .stroke(Color.accentColor, lineWidth: 2)
+            .stroke(Color(uiColor: model.annotationColor), lineWidth: model.annotationLineWidth)
         } else if isShapeTool, let start = dragStart, let current = dragCurrent {
             Path { path in
                 let rect = CGRect(
@@ -121,7 +126,7 @@ struct AnnotationLayer: View {
                     path.addRect(rect)
                 }
             }
-            .stroke(Color.accentColor, lineWidth: 2)
+            .stroke(Color(uiColor: model.annotationColor), lineWidth: model.annotationLineWidth)
         }
     }
 }
@@ -162,7 +167,14 @@ struct PDFViewerView: View {
                 .navigationTitle(model.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { toolbarContent }
-                .safeAreaInset(edge: .bottom) { bottomBar }
+                .safeAreaInset(edge: .bottom) {
+                    VStack(spacing: 0) {
+                        if model.annotationTool != .select {
+                            annotationStatusBar
+                        }
+                        bottomBar
+                    }
+                }
                 .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged)) { _ in
                     model.syncCurrentPage()
                 }
@@ -327,6 +339,68 @@ struct PDFViewerView: View {
                 Label("更多", systemImage: "ellipsis.circle")
             }
         }
+    }
+
+    /// Floating status bar shown while a page annotation tool is active, so the
+    /// reader can always switch presets and get back to scrolling in one tap.
+    private var annotationStatusBar: some View {
+        HStack(spacing: 10) {
+            Label(model.annotationTool.title, systemImage: model.annotationTool.systemImage)
+                .font(.footnote.weight(.medium))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if model.annotationTool != .eraser {
+                HStack(spacing: 6) {
+                    ForEach(AnnotationPalette.colors) { preset in
+                        Button {
+                            model.annotationColor = preset.color
+                        } label: {
+                            Circle()
+                                .fill(Color(uiColor: preset.color))
+                                .frame(width: 22, height: 22)
+                                .overlay(
+                                    Circle().stroke(
+                                        model.annotationColor.isEqual(preset.color) ? Color.primary : Color.secondary.opacity(0.35),
+                                        lineWidth: model.annotationColor.isEqual(preset.color) ? 2 : 1
+                                    )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(preset.name)
+                    }
+                }
+            }
+            if model.annotationTool.supportsLineWidth {
+                Menu {
+                    ForEach(AnnotationPalette.lineWidths, id: \.self) { width in
+                        Button {
+                            model.annotationLineWidth = width
+                        } label: {
+                            if abs(model.annotationLineWidth - width) < 0.01 {
+                                Label(widthLabel(width), systemImage: "checkmark")
+                            } else {
+                                Text(widthLabel(width))
+                            }
+                        }
+                    }
+                } label: {
+                    Label(widthLabel(model.annotationLineWidth), systemImage: "lineweight")
+                        .font(.footnote)
+                }
+            }
+            Button("完成") {
+                model.annotationTool = .select
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private func widthLabel(_ width: CGFloat) -> String {
+        String(format: "%.1f pt", width)
     }
 
     private var bottomBar: some View {
