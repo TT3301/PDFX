@@ -2,12 +2,37 @@ import Foundation
 
 enum OOXML {
     static func escape(_ text: String) -> String {
-        text
+        sanitize(text)
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\"", with: "&quot;")
             .replacingOccurrences(of: "'", with: "&apos;")
+    }
+
+    /// Drops characters XML 1.0 forbids (C0 controls except tab/LF/CR, plus
+    /// U+FFFE/U+FFFF). Word/Excel/WPS reject the whole part otherwise.
+    static func sanitize(_ text: String) -> String {
+        var result = ""
+        for scalar in text.unicodeScalars where isXMLValid(scalar) {
+            result.unicodeScalars.append(scalar)
+        }
+        return result
+    }
+
+    private static func isXMLValid(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x09, 0x0A, 0x0D:
+            return true
+        case 0x20...0xD7FF:
+            return true
+        case 0xE000...0xFFFD:
+            return true
+        case 0x10000...0x10FFFF:
+            return true
+        default:
+            return false
+        }
     }
 }
 
@@ -100,11 +125,46 @@ enum XlsxWriter {
         return zip.finalize()
     }
 
+    /// Excel's hard column limit (XFD).
+    private static let maxColumns = 16_384
+
+    /// Tabs win; otherwise split on runs of two or more ASCII spaces or on
+    /// full-width spaces, so ordinary sentences stay in a single cell.
     private static func splitColumns(_ line: String) -> [String] {
         if line.contains("\t") {
-            return line.components(separatedBy: "\t")
+            return Array(line.components(separatedBy: "\t").prefix(maxColumns))
         }
-        return line.split(whereSeparator: { $0 == " " || $0 == "\u{3000}" }).map(String.init)
+        let scalars = Array(line.unicodeScalars)
+        var columns: [String] = []
+        var current = ""
+        var index = 0
+        while index < scalars.count {
+            let scalar = scalars[index]
+            if scalar == "\u{3000}" {
+                columns.append(current)
+                current = ""
+                while index < scalars.count, scalars[index] == "\u{3000}" {
+                    index += 1
+                }
+                continue
+            }
+            if scalar == " " {
+                var end = index
+                while end < scalars.count, scalars[end] == " " {
+                    end += 1
+                }
+                if end - index >= 2 {
+                    columns.append(current)
+                    current = ""
+                    index = end
+                    continue
+                }
+            }
+            current.unicodeScalars.append(scalar)
+            index += 1
+        }
+        columns.append(current)
+        return Array(columns.prefix(maxColumns))
     }
 
     private static func columnName(_ index: Int) -> String {

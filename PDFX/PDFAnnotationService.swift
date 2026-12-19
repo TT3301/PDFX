@@ -14,6 +14,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
     case ellipse
     case line
     case signature
+    case eraser
 
     var id: String { rawValue }
 
@@ -30,6 +31,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .ellipse: return "椭圆"
         case .line: return "直线"
         case .signature: return "签名"
+        case .eraser: return "删除注释"
         }
     }
 
@@ -46,6 +48,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .ellipse: return "circle"
         case .line: return "line.diagonal"
         case .signature: return "signature"
+        case .eraser: return "eraser"
         }
     }
 
@@ -56,6 +59,55 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
     var isPageTool: Bool {
         !isMarkup && self != .select
     }
+
+    /// Line width applies to freehand strokes and vector shapes only.
+    var supportsLineWidth: Bool {
+        switch self {
+        case .ink, .rectangle, .ellipse, .line:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Highlighters stay yellow; text, ink and shapes default to a high-contrast red.
+    @MainActor
+    var defaultColor: UIColor {
+        switch self {
+        case .highlight, .underline, .strikeOut, .note:
+            return .systemYellow
+        case .signature:
+            return .black
+        case .eraser, .select:
+            return .systemRed
+        default:
+            return .systemRed
+        }
+    }
+
+    var defaultLineWidth: CGFloat {
+        supportsLineWidth ? 2.5 : 1.5
+    }
+}
+
+/// Presets exposed by the floating annotation status bar.
+@MainActor
+enum AnnotationPalette {
+    struct ColorPreset: Identifiable {
+        let name: String
+        let color: UIColor
+        var id: String { name }
+    }
+
+    static let colors: [ColorPreset] = [
+        ColorPreset(name: "黄", color: .systemYellow),
+        ColorPreset(name: "红", color: .systemRed),
+        ColorPreset(name: "蓝", color: .systemBlue),
+        ColorPreset(name: "绿", color: .systemGreen),
+        ColorPreset(name: "黑", color: .black)
+    ]
+
+    static let lineWidths: [CGFloat] = [1.5, 2.5, 4.0]
 }
 
 enum PDFSaveError: LocalizedError {
