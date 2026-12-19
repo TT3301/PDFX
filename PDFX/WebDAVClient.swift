@@ -1,0 +1,306 @@
+import CryptoKit
+import Foundation
+import Security
+
+final class WebDAVClient: NSObject, URLSessionDelegate, @unchecked Sendable {
+    let account: WebDAVAccount
+    private let password: String
+    private var session: URLSession?
+
+    init(account: WebDAVAccount, password: String) {
+        self.account = account
+        self.password = password
+        super.init()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 180
+        configuration.waitsForConnectivity = false
+        session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+    }
+
+    deinit {
+        session?.invalidateAndCancel()
+    }
+
+    private var baseURL: URL? {
+        URL(string: account.baseURL)
+    }
+
+    func url(for href: String?) -> URL? {
+        guard let href, !href.isEmpty else { return baseURL }
+        if let url = URL(string: href), url.scheme != nil {
+            return url
+        }
+        guard let baseURL else { return nil }
+        return URL(string: href, relativeTo: baseURL)?.absoluteURL
+    }
+
+    func childHref(of href: String?, name: String) -> String {
+        let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+        guard let href, !href.isEmpty else { return encoded }
+        return href.hasSuffix("/") ? href + encoded : href + "/" + encoded
+    }
+
+    func list(path: String?) async throws -> [WebDAVEntry] {
+        guard let url = url(for: path) else { throw WebDAVError.invalidURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PROPFIND"
+        request.setValue("1", forHTTPHeaderField: "Depth")
+        request.setValue("application/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(Self.propfindBody.utf8)
+        let (data, response) = try await perform(request)
+        try check(response, data: data)
+        let parser = WebDAVXMLParser()
+        return parser.parse(data)
+    }
+
+    func download(href: String) async throws -> Data {
+        guard let url = url(for: href) else { throw WebDAVError.invalidURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        let (data, response) = try await perform(request)
+        try check(response, data: data)
+        return data
+    }
+
+    func upload(data: Data, to href: String) async throws {
+        guard let url = url(for: href) else { throw WebDAVError.invalidURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("application/pdf", forHTTPHeaderField: "Content-Type")
+        request.httpBody = data
+        let (responseData, response) = try await perform(request)
+        try check(response, data: responseData)
+    }
+
+    func delete(href: String) async throws {
+        guard let url = url(for: href) else { throw WebDAVError.invalidURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        let (data, response) = try await perform(request)
+        try check(response, data: data)
+    }
+
+    func makeCollection(href: String) async throws {
+        guard let url = url(for: href) else { throw WebDAVError.invalidURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = "MKCOL"
+        let (data, response) = try await perform(request)
+        try check(response, data: data)
+    }
+
+    func move(from sourceHref: String, to destinationHref: String) async throws {
+        try await copyOrMove(method: "MOVE", from: sourceHref, to: destinationHref)
+    }
+
+    func copy(from sourceHref: String, to destinationHref: String) async throws {
+        try await copyOrMove(method: "COPY", from: sourceHref, to: destinationHref)
+    }
+
+    private func copyOrMove(method: String, from sourceHref: String, to destinationHref: String) async throws {
+        guard let sourceURL = url(for: sourceHref), let destinationURL = url(for: destinationHref) else {
+            throw WebDAVError.invalidURL
+        }
+        var request = URLRequest(url: sourceURL)
+        request.httpMethod = method
+        request.setValue(destinationURL.absoluteString, forHTTPHeaderField: "Destination")
+        request.setValue("T", forHTTPHeaderField: "Overwrite")
+        let (data, response) = try await perform(request)
+        try check(response, data: data)
+    }
+
+    private func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        guard let session else { throw WebDAVError.invalidResponse }
+        return try await session.data(for: request)
+    }
+
+    private func check(_ response: URLResponse, data: Data) throws {
+        guard let http = response as? HTTPURLResponse else { throw WebDAVError.invalidResponse }
+        guard (200...299).contains(http.statusCode) else {
+            let message = String(data: data, encoding: .utf8) ?? ""
+            throw WebDAVError.http(http.statusCode, message)
+        }
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let method = challenge.protectionSpace.authenticationMethod
+        if method == NSURLAuthenticationMethodHTTPBasic || method == NSURLAuthenticationMethodHTTPDigest {
+            let credential = URLCredential(user: account.username, password: password, persistence: .forSession)
+            completionHandler(.useCredential, credential)
+            return
+        }
+        if method == NSURLAuthenticationMethodServerTrust, let trust = challenge.protectionSpace.serverTrust {
+            if account.allowSelfSigned,
+               let actual = Self.fingerprint(of: trust),
+               !account.certificateFingerprint.isEmpty,
+               actual == Self.normalized(account.certificateFingerprint) {
+                completionHandler(.useCredential, URLCredential(trust: trust))
+                return
+            }
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        completionHandler(.performDefaultHandling, nil)
+    }
+
+    static func fingerprint(of trust: SecTrust) -> String? {
+        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = chain.first else {
+            return nil
+        }
+        let data = SecCertificateCopyData(leaf) as Data
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func normalized(_ fingerprint: String) -> String {
+        fingerprint
+            .lowercased()
+            .replacingOccurrences(of: ":", with: "")
+            .replacingOccurrences(of: " ", with: "")
+    }
+
+    private static let propfindBody = """
+    <?xml version="1.0" encoding="utf-8"?>
+    <d:propfind xmlns:d="DAV:">
+      <d:prop>
+        <d:displayname/>
+        <d:resourcetype/>
+        <d:getcontentlength/>
+        <d:getlastmodified/>
+      </d:prop>
+    </d:propfind>
+    """
+}
+
+private final class WebDAVXMLParser: NSObject, XMLParserDelegate {
+    private var entries: [WebDAVEntry] = []
+    private var href = ""
+    private var displayName = ""
+    private var isCollection = false
+    private var size: Int64?
+    private var modified: Date?
+    private var text = ""
+    private var inResponse = false
+
+    func parse(_ data: Data) -> [WebDAVEntry] {
+        entries = []
+        let parser = XMLParser(data: data)
+        parser.delegate = self
+        parser.shouldProcessNamespaces = false
+        parser.parse()
+        return entries
+    }
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
+        let name = elementName.split(separator: ":").last.map(String.init) ?? elementName
+        text = ""
+        switch name {
+        case "response":
+            inResponse = true
+            href = ""
+            displayName = ""
+            isCollection = false
+            size = nil
+            modified = nil
+        case "collection":
+            if inResponse { isCollection = true }
+        default:
+            break
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        text += string
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        let name = elementName.split(separator: ":").last.map(String.init) ?? elementName
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if inResponse {
+            switch name {
+            case "href":
+                href = value
+            case "displayname":
+                displayName = value
+            case "getcontentlength":
+                size = Int64(value)
+            case "getlastmodified":
+                modified = WebDAVDateParser.parse(value)
+            case "response":
+                if !href.isEmpty {
+                    let fallbackName = href.removingPercentEncoding?
+                        .split(separator: "/").last.map(String.init) ?? href
+                    let finalName = displayName.isEmpty ? fallbackName : displayName
+                    entries.append(WebDAVEntry(
+                        href: href,
+                        name: finalName,
+                        isCollection: isCollection,
+                        size: size,
+                        modified: modified
+                    ))
+                }
+                inResponse = false
+            default:
+                break
+            }
+        }
+        text = ""
+    }
+}
+
+enum WebDAVDateParser {
+    private static let rfc1123: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter
+    }()
+
+    private static let iso8601 = ISO8601DateFormatter()
+
+    static func parse(_ value: String) -> Date? {
+        rfc1123.date(from: value) ?? iso8601.date(from: value)
+    }
+}
+
+final class CertificateProbe: NSObject, URLSessionDelegate, @unchecked Sendable {
+    private var completion: ((String?) -> Void)?
+    private var session: URLSession?
+    private var finished = false
+
+    func probe(url: URL, completion: @escaping (String?) -> Void) {
+        self.completion = completion
+        finished = false
+        let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+        self.session = session
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = 15
+        session.dataTask(with: request) { [weak self] _, _, _ in
+            self?.finish(nil)
+        }.resume()
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+           let trust = challenge.protectionSpace.serverTrust {
+            let fingerprint = WebDAVClient.fingerprint(of: trust)
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            finish(fingerprint)
+        } else {
+            completionHandler(.performDefaultHandling, nil)
+        }
+    }
+
+    private func finish(_ fingerprint: String?) {
+        DispatchQueue.main.async {
+            guard !self.finished else { return }
+            self.finished = true
+            self.session?.invalidateAndCancel()
+            self.session = nil
+            let callback = self.completion
+            self.completion = nil
+            callback?(fingerprint)
+        }
+    }
+}
