@@ -2,9 +2,9 @@
 
 > 更新时间：2026-12-19
 > App 名称：**PDFX**（Bundle ID 先用 `com.example.pdfx` 占位）
-> 状态：资料已同步；M0 骨架已生成；GitHub Actions 构建通过
+> 状态：M0–M7 核心功能与 M9 转换已实现；M8 文本对象编辑已实现（对象级，不自动重排）；GitHub Actions 构建通过
 > 路线：B（全新开发，不复用旧 App 二进制/框架）
-> 仓库：<https://github.com/TT3301/PDFX>（private）
+> 仓库：<https://github.com/TT3301/PDFX>（public）
 
 ## 1. 任务目标
 
@@ -85,11 +85,22 @@
 | M8 | 真文本对象编辑：修改原文文字、字体/字号、重排 |
 | M9 | PDF → Word/Excel：本地文本提取 + OCR 兜底，生成 docx/xlsx |
 
-## 7. 下一步
+## 7. 当前状态与下一步
 
-M0 已完成（见第 9 节）。下一步按里程碑推进：
-- M1 PDF 阅读器：翻页/缩放/目录/搜索/书签
-- 后续 M2–M9 见 [NEW_APP_PLAN.md](NEW_APP_PLAN.md)
+已实现（见 [README.md](README.md) 功能清单）：
+- 文件导入/扫描/最近/搜索/重命名/复制/删除
+- 阅读、目录、搜索、书签、夜间模式、密码解锁
+- 注释（高亮/下划线/删除线/便签/文本框/手写/矩形/椭圆/直线/签名）
+- 页面管理（旋转/删除/复制/移动/插页/提取/合并）
+- 导出文本/图片、分享、打印、加密
+- OCR、PDF→Word/Excel
+- WebDAV（浏览/上传/下载/删除/重命名/新建/复制，Basic/Digest，自签证书指纹）
+- 文本对象编辑（PDFium，修改原文本对象）
+
+待继续：
+- 文本对象编辑后的自动重排（reflow）尚未实现，长文本可能溢出原位置
+- 本地文件夹、拖拽/文件关联等文件管理打磨
+- 更多本地化与回归测试
 
 ## 8. 目录约定
 
@@ -120,7 +131,9 @@ M0 已完成（见第 9 节）。下一步按里程碑推进：
 - 首次成功 run：<https://github.com/TT3301/PDFX/actions/runs/50459785957>
 - **硬性规则：本地不编译、不打包 IPA；所有构建只走 GitHub Actions。**
 
-M0 已落地文件：
-- `project.yml`、`PDFX/PDFXApp.swift`、`PDFX/LibraryView.swift`、`PDFX/DocumentStore.swift`、`PDFX/PDFViewerView.swift`、`PDFX/SettingsView.swift`、`PDFX/WebDAVAccountsView.swift`
-- 本地化：`PDFX/en.lproj/Localizable.strings`、`PDFX/zh-Hans.lproj/Localizable.strings`
-- 工程规范：`AGENTS.md`、`README.md`、`.gitignore`
+主要源码：
+- 阅读/注释/页面/导出：`PDFX/PDFViewerView.swift`、`PDFViewerModel.swift`、`PDFAnnotationService.swift`、`PageManagerView.swift`、`ViewerSheets.swift`
+- 文本对象编辑：`PDFX/PDFiumTextEditor.swift`、`PDFX/pdfx_pdfium.c/.h`、`PDFX/PDFX-Bridging-Header.h`
+- 转换：`PDFX/ConversionService.swift`、`PDFX/OOXMLWriters.swift`、`PDFX/ZipWriter.swift`、`PDFX/OCRService.swift`
+- WebDAV：`PDFX/WebDAVClient.swift`、`WebDAVModels.swift`、`WebDAVViews.swift`、`PDFX/KeychainStore.swift`
+- 构建：`.github/workflows/build-ipa.yml`、`scripts/install-pdfium.sh`（CI 下载 PDFium 到 `vendor/pdfium/`，不入库）

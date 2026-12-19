@@ -23,7 +23,11 @@ final class WebDAVClient: NSObject, URLSessionDelegate, @unchecked Sendable {
     }
 
     private var baseURL: URL? {
-        URL(string: account.baseURL)
+        guard let url = URL(string: account.baseURL) else { return nil }
+        if url.absoluteString.hasSuffix("/") {
+            return url
+        }
+        return URL(string: url.absoluteString + "/")
     }
 
     func url(for href: String?) -> URL? {

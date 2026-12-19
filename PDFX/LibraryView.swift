@@ -101,7 +101,7 @@ struct LibraryView: View {
             .sheet(isPresented: $isShowingSettings) {
                 SettingsView()
             }
-            .sheet(isPresented: $isShowingScanner) {
+            .fullScreenCover(isPresented: $isShowingScanner) {
                 DocumentScannerView { images in
                     isShowingScanner = false
                     saveScan(images)

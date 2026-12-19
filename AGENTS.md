@@ -12,7 +12,7 @@ PDFX 是一个本地优先的 iOS PDF 阅读/编辑 App：**无官方账号、�
 
 - **所有编译与 IPA 打包必须在 GitHub Actions 完成，禁止在任何本地开发机运行 `xcodebuild` 构建 App 或打包 IPA。**
 - 本地只允许：修改代码/文档、`git` 操作、可选的 `xcodegen generate`（仅生成工程文件，不编译、不打包、不签名）。
-- 构建入口：`.github/workflows/build-ipa.yml`。
+- 构建入口：`.github/workflows/build-ipa.yml`；CI 会运行 `scripts/install-pdfium.sh` 把 PDFium 下载到 `vendor/pdfium/`（不入库）。
 - 产物：artifact `PDFX-unsigned-ipa`，内含 `PDFX-unsigned.ipa`、`PDFX-unsigned.ipa.sha256`、`build.log`。
 - Release：`main` 构建成功后自动更新滚动 Release `ci-latest`（标题「PDFX 最新构建（未签名）」），资产为 `PDFX-unsigned.ipa` 与 `.sha256`；下载地址 <https://github.com/TT3301/PDFX/releases/tag/ci-latest>。
 - 需要验证编译时：push 分支、开 PR，或 `gh workflow run build-ipa.yml`，以 Actions 结果为准；失败按日志修，不在本地绕。
@@ -44,6 +44,8 @@ PDFX 是一个本地优先的 iOS PDF 阅读/编辑 App：**无官方账号、�
 - **TTS 朗读（v1 不做）**
 - PDF 文字编辑/转换之外的 PDF 内容重排类高级编辑（按需单独立项）
 
+已知限制：当前文本对象编辑为对象级替换，不自动重排后续段落；替换后的长文本可能溢出原位置。
+
 > 边界变更必须由主人明确确认，并同步更新 [HANDOFF.md](HANDOFF.md)、[NEW_APP_PLAN.md](NEW_APP_PLAN.md)、[REVERSE_ENGINEERING_DEV_DOC.md](REVERSE_ENGINEERING_DEV_DOC.md)。
 
 ### 2.3 平台与工程
@@ -55,7 +57,7 @@ PDFX 是一个本地优先的 iOS PDF 阅读/编辑 App：**无官方账号、�
 | 最低系统 | **iOS 26.0** |
 | 设备 | iPhone + iPad（`TARGETED_DEVICE_FAMILY = 1,2`） |
 | 语言/UI | Swift 6 + SwiftUI；复杂页面可 UIKit 桥接 |
-| PDF 引擎 | 阅读/注释用 PDFKit；真文本编辑/转换按需引入 PDFium / MuPDF 或自研 |
+| PDF 引擎 | 阅读/注释用 PDFKit；文本对象编辑用 PDFium（CI 下载预编译 framework）；转换用本地 OOXML 生成 |
 | 工程文件 | XcodeGen（`project.yml` 是唯一真源；`*.xcodeproj` 不提交） |
 | 依赖管理 | Swift Package Manager |
 | 本地化 | 简体中文 + 英文（默认） |

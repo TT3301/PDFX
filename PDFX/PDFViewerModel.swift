@@ -203,6 +203,7 @@ final class PDFViewerModel: ObservableObject {
                 to: url,
                 password: isEncryptedDocument ? documentPassword : nil
             )
+            pdfView?.setNeedsDisplay()
             return true
         } catch {
             alertMessage = "保存失败：\(error.localizedDescription)"
