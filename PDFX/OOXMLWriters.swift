@@ -130,7 +130,7 @@ enum XlsxWriter {
 
     /// Tabs win; otherwise split on runs of two or more ASCII spaces or on
     /// full-width spaces, so ordinary sentences stay in a single cell.
-    private static func splitColumns(_ line: String) -> [String] {
+    static func splitColumns(_ line: String) -> [String] {
         if line.contains("\t") {
             return Array(line.components(separatedBy: "\t").prefix(maxColumns))
         }

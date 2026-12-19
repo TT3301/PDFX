@@ -22,6 +22,17 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: PDFX
+    info:
+      path: PDFX/Info.plist
+      properties:
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: PDF Document
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.adobe.pdf
     dependencies:
       - framework: vendor/pdfium/lib/pdfium.framework
         embed: true
@@ -45,6 +56,28 @@ targets:
         SWIFT_STRICT_CONCURRENCY: complete
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+        Release:
+          ENABLE_TESTABILITY: NO
+
+  PDFXTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: PDFXTests
+    dependencies:
+      - target: PDFX
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.pdfx.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/PDFX.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/PDFX"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
 
 schemes:
   PDFX:
@@ -55,6 +88,8 @@ schemes:
       config: Debug
     test:
       config: Debug
+      targets:
+        - PDFXTests
     profile:
       config: Release
     analyze:

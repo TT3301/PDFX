@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-19
 > App 名称：**PDFX**（Bundle ID 先用 `com.example.pdfx` 占位）
-> 状态：M0–M7 核心功能与 M9 转换已实现；M8 文本对象编辑已实现（含实验性自动重排）；GitHub Actions 构建通过
+> 状态：M0–M7 核心功能与 M9 转换已实现；M8 文本对象编辑已实现（含实验性自动重排）；系统文件关联、文件管理补全、书签修复、本地化统一与 PDFXTests 单元测试已接入 CI
 > 路线：B（全新开发，不复用旧 App 二进制/框架）
 > 仓库：<https://github.com/TT3301/PDFX>（public）
 
@@ -88,7 +88,11 @@
 ## 7. 当前状态与下一步
 
 已实现（见 [README.md](README.md) 功能清单）：
-- 文件导入/扫描/最近/搜索/重命名/复制/删除、本地文件夹
+- 文件导入/扫描/最近/搜索/重命名/复制/删除、本地文件夹（新建/重命名/删除）
+- 系统文件关联：`UIFileSharingEnabled`、`LSSupportsOpeningDocumentsInPlace`、`CFBundleDocumentTypes`（PDF Document）；外部「用 PDFX 打开」经 `.onOpenURL` 导入并打开
+- 文档「移动到…」（根目录与文件夹视图均支持）、重名不覆盖；`duplicate` 保留在原目录；搜索覆盖全部子文件夹
+- 书签按相对文库路径隔离存储，兼容旧 `lastPathComponent` 键一次性迁移；重命名/移动/文件夹重命名同步迁移书签与最近记录
+- 页面拆分/提取输出：源在文库内写源目录，否则写文库根目录
 - 阅读、目录、搜索、书签、夜间模式、密码解锁
 - 注释（高亮/下划线/删除线/便签/文本框/手写/矩形/椭圆/直线/签名；颜色/线宽预设、跨页定位、单条删除、工具状态条）
 - 页面管理（旋转/删除/复制/移动/插页/提取/合并/拆分，缩略图异步懒加载）
@@ -97,9 +101,12 @@
 - WebDAV（浏览/上传/下载/删除/重命名/新建/复制，Basic/Digest，自签证书指纹）
 - 文本对象编辑（PDFium，修改原文本对象；仅替换 / 自动缩小字号 / 自动重排（实验性））
 
+- 扫描前检查 `VNDocumentCameraViewController.isSupported`，不支持设备给出提示
+- 设置页与核心界面文案统一中文/本地化，清理过时占位文案
+- 单元测试 `PDFXTests`（ZipWriter / OOXMLWriters / WebDAVClient / DocumentStore / PDFCore），CI 中 `xcodebuild test` 执行
+
 待继续：
 - 自动重排为实验性：按原宽度换行并下移同列下方对象，复杂版式可能变形；不是全文排版引擎级别
-- 文件关联（Files「打开方式」）与更多文件管理打磨
 - 更多本地化与回归测试
 
 ## 8. 目录约定
@@ -113,6 +120,7 @@
 ├── REVERSE_ENGINEERING_DEV_DOC.md
 ├── project.yml                # XcodeGen 工程定义
 ├── PDFX/                      # App 源码
+├── PDFXTests/                 # 单元测试（XCTest，iOS Simulator）
 ├── .github/workflows/build-ipa.yml
 └── samples/                   # 本地样本（.gitignore，不入库）
 ```
@@ -130,7 +138,8 @@
 - Release：`main` 构建成功后自动更新滚动 Release `ci-latest`（<https://github.com/TT3301/PDFX/releases/tag/ci-latest>），资产为 `PDFX-unsigned.ipa`、`PDFX-unsigned.ipa.sha256`
 - 首次成功 run：<https://github.com/TT3301/PDFX/actions/runs/50459785957>
 - 最新构建 run：<https://github.com/TT3301/PDFX/actions/runs/50469793733>
-- 模拟器冒烟：`.github/workflows/smoke.yml`（下载 iOS Simulator arm64 PDFium → 构建 → 启动 → 5 秒后检查进程 + 截图）；最新通过 run：<https://github.com/TT3301/PDFX/actions/runs/50469793751>
+- 模拟器冒烟：`.github/workflows/smoke.yml`（下载 iOS Simulator arm64 PDFium → 构建 → 启动 → 5 秒后检查进程 + 截图 → 在已启动模拟器上 `xcodebuild test` 运行 `PDFXTests`）；最新通过 run：<https://github.com/TT3301/PDFX/actions/runs/50469793751>
+- 单元测试：`PDFXTests` target（`project.yml`），Debug 配置启用 `ENABLE_TESTABILITY`，不改变 Release `Build IPA`；Smoke Test 中测试失败即阻断 CI
 - 最新 Release IPA SHA-256：`00ee26dcbda22e1487bbb3d265e515f3e592b4379e85a323536b7c609863bd72`
 - 文档类改动（`**.md`、`.gitignore`）不会触发重建；以 Release 的 `.sha256` 资产为准
 - **硬性规则：本地不编译、不打包 IPA；所有构建只走 GitHub Actions。**
