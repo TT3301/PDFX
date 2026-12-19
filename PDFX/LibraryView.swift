@@ -1,9 +1,15 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct FolderRoute: Hashable {
+    let url: URL
+}
+
 struct LibraryView: View {
     @State private var documents: [DocumentItem] = []
+    @State private var folders: [URL] = []
     @State private var recent: [DocumentItem] = []
+    @State private var showNewFolder = false
     @State private var searchText = ""
     @State private var isImporting = false
     @State private var isShowingSettings = false
@@ -21,6 +27,16 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             List {
+                if !folders.isEmpty && searchText.isEmpty {
+                    Section("文件夹") {
+                        ForEach(folders, id: \.self) { folder in
+                            NavigationLink(value: FolderRoute(url: folder)) {
+                                Label(folder.lastPathComponent, systemImage: "folder")
+                            }
+                        }
+                    }
+                }
+
                 if !recent.isEmpty && searchText.isEmpty {
                     Section("最近") {
                         ForEach(recent) { item in
@@ -52,6 +68,9 @@ struct LibraryView: View {
             .navigationTitle("文库")
             .navigationDestination(for: URL.self) { url in
                 PDFViewerView(url: url)
+            }
+            .navigationDestination(for: FolderRoute.self) { route in
+                FolderView(folder: route.url)
             }
             .searchable(text: $searchText, prompt: "搜索 PDF")
             .dropDestination(for: URL.self) { items, _ in
@@ -86,6 +105,11 @@ struct LibraryView: View {
                         } label: {
                             Label("扫描文档", systemImage: "doc.viewfinder")
                         }
+                        Button {
+                            showNewFolder = true
+                        } label: {
+                            Label("新建文件夹", systemImage: "folder.badge.plus")
+                        }
                     } label: {
                         Label("添加", systemImage: "plus")
                     }
@@ -100,6 +124,17 @@ struct LibraryView: View {
             }
             .sheet(isPresented: $isShowingSettings) {
                 SettingsView()
+            }
+            .sheet(isPresented: $showNewFolder) {
+                NewFolderSheet { name in
+                    do {
+                        _ = try DocumentStore.createFolder(named: name)
+                        reload()
+                        return nil
+                    } catch {
+                        return error.localizedDescription
+                    }
+                }
             }
             .fullScreenCover(isPresented: $isShowingScanner) {
                 DocumentScannerView { images in
@@ -213,6 +248,7 @@ struct LibraryView: View {
     }
 
     private func reload() {
+        folders = DocumentStore.listFolders()
         documents = DocumentStore.listDocuments()
         recent = RecentStore.items()
     }

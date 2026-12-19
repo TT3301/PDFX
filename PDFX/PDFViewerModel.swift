@@ -353,7 +353,10 @@ final class PDFViewerModel: ObservableObject {
         let controller = UIPrintInteractionController.shared
         controller.printInfo = info
         controller.printingItem = data
-        controller.present(animated: true, completionHandler: nil)
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+           let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first {
+            controller.present(from: window.bounds, in: window, animated: true, completionHandler: nil)
+        }
     }
 
     func runOCR() {
@@ -395,6 +398,7 @@ final class PDFViewerModel: ObservableObject {
 
     func refreshPages() {
         pageCount = document?.pageCount ?? 0
+        currentPageIndex = min(currentPageIndex, max(pageCount - 1, 0))
         pageRevision += 1
     }
 

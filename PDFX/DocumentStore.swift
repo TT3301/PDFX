@@ -45,8 +45,12 @@ enum DocumentStore {
     }
 
     static func listDocuments() -> [DocumentItem] {
+        listDocuments(in: documentsDirectory)
+    }
+
+    static func listDocuments(in directory: URL) -> [DocumentItem] {
         let urls = (try? FileManager.default.contentsOfDirectory(
-            at: documentsDirectory,
+            at: directory,
             includingPropertiesForKeys: [.contentModificationDateKey],
             options: [.skipsHiddenFiles]
         )) ?? []
@@ -56,8 +60,32 @@ enum DocumentStore {
             .sorted { $0.modified > $1.modified }
     }
 
+    static func listFolders() -> [URL] {
+        let urls = (try? FileManager.default.contentsOfDirectory(
+            at: documentsDirectory,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        return urls
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            .sorted { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
     @discardableResult
-    static func importDocument(from source: URL) throws -> URL {
+    static func createFolder(named name: String) throws -> URL {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw DocumentStoreError.invalidName }
+        let url = documentsDirectory.appendingPathComponent(trimmed, isDirectory: true)
+        guard !FileManager.default.fileExists(atPath: url.path) else {
+            throw DocumentStoreError.alreadyExists(trimmed)
+        }
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        notifyChange()
+        return url
+    }
+
+    @discardableResult
+    static func importDocument(from source: URL, to directory: URL? = nil) throws -> URL {
         guard source.pathExtension.lowercased() == "pdf" else {
             throw DocumentStoreError.invalidDocumentType
         }
@@ -67,19 +95,20 @@ enum DocumentStore {
                 source.stopAccessingSecurityScopedResource()
             }
         }
-        let destination = uniqueURL(named: source.lastPathComponent)
+        let destination = uniqueURL(named: source.lastPathComponent, in: directory)
         try FileManager.default.copyItem(at: source, to: destination)
         notifyChange()
         return destination
     }
 
-    static func uniqueURL(named fileName: String) -> URL {
+    static func uniqueURL(named fileName: String, in directory: URL? = nil) -> URL {
+        let target = directory ?? documentsDirectory
         let base = (fileName as NSString).deletingPathExtension
         let ext = (fileName as NSString).pathExtension
-        var candidate = documentsDirectory.appendingPathComponent(fileName)
+        var candidate = target.appendingPathComponent(fileName)
         var index = 2
         while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = documentsDirectory.appendingPathComponent("\(base) \(index).\(ext)")
+            candidate = target.appendingPathComponent("\(base) \(index).\(ext)")
             index += 1
         }
         return candidate
@@ -121,9 +150,13 @@ enum RecentStore {
     private static let key = "pdfx.recentDocuments"
 
     static func mark(_ url: URL) {
+        let base = DocumentStore.documentsDirectory.path
+        let relative = url.path.hasPrefix(base + "/")
+            ? String(url.path.dropFirst(base.count + 1))
+            : url.lastPathComponent
         var names = UserDefaults.standard.stringArray(forKey: key) ?? []
-        names.removeAll { $0 == url.lastPathComponent }
-        names.insert(url.lastPathComponent, at: 0)
+        names.removeAll { $0 == relative }
+        names.insert(relative, at: 0)
         if names.count > 20 { names = Array(names.prefix(20)) }
         UserDefaults.standard.set(names, forKey: key)
     }
