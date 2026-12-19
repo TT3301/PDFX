@@ -1,0 +1,110 @@
+# PDFX 任务交接单
+
+> 更新时间：2026-12-19
+> App 名称：**PDFX**（Bundle ID 先用 `com.example.pdfx` 占位）
+> 状态：资料已同步；M0 工程骨架尚未生成
+> 路线：B（全新开发，不复用旧 App 二进制/框架）
+
+## 1. 任务目标
+
+做一个**无官方账号、无内购、无服务端订阅校验**的本地优先 PDF App；网络存储**只保留 WebDAV 协议**，不接任何第三方云盘 SDK。全部功能免费，不链接 StoreKit。
+
+## 2. 最终边界（已与主人确认）
+
+**保留**
+- 本地 PDF 阅读、注释、表单、页面管理、导出、扫描/OCR、加密
+- **PDF 文字内容编辑：真文本对象编辑（改字 + 重排，非覆盖式）**
+- **PDF → Word / Excel 转换：本地文本层提取 + Vision OCR 兜底，生成 docx/xlsx**
+- 仅 WebDAV（RFC 4918，HTTP/HTTPS）：
+  - 认证：Basic / Digest
+  - 方法：`PROPFIND`、`GET`、`PUT`、`DELETE`、`MKCOL`、`MOVE`、`COPY`
+  - 能力：配置服务器、浏览远端目录、打开远端 PDF（可先缓存本地）、上传/覆盖、删除、重命名、新建文件夹、复制/移动
+  - 凭据只存本机 Keychain；默认 HTTPS；自签证书默认拒绝，需用户显式信任
+
+**删除**
+- Readdle 个人/企业账号、Apple/Google 登录、Middleman 认证
+- 订阅服务端校验、内购（StoreKit / StoreKit 2）、收据、恢复购买
+- 营销、推送、VPP、统计上报
+- 所有第三方云盘：Google Drive、Dropbox、OneDrive、SharePoint、Box、FTP/FTPS、SFTP、SMB/CIFS
+- iCloud Drive 专属集成（仅保留系统 Files 的本地文件访问）
+- **TTS 朗读（v1 不做）**
+
+**v1 确认结果（2026-12-19，主人已确认）**
+- 范围：全量保留项 + 加回「PDF 文字内容编辑（真文本对象编辑）」+「PDF→Word/Excel 转换」
+- 平台：iOS 26+、iPhone + iPad、Swift 6 + SwiftUI、XcodeGen；语言默认简体中文 + 英文
+- WebDAV：完整 7 方法（PROPFIND/GET/PUT/DELETE/MKCOL/MOVE/COPY）
+- 发布：先侧载（7 天证书）
+- 转换实现：本地文本提取 + Vision OCR 兜底，不联网
+
+## 3. 资料清单
+
+| 文件 | 说明 | SHA-256 |
+|---|---|---|
+| [NEW_APP_PLAN.md](NEW_APP_PLAN.md) | 新 App 方案：功能边界、架构、选型、里程碑 | `50dc78af57e5108e550f1ca0ec3dfc5c258510bd46ac366e1ad4cf85b7860adc` |
+| [REVERSE_ENGINEERING_DEV_DOC.md](REVERSE_ENGINEERING_DEV_DOC.md) | 原 App 7.25.8 逆向分析：模块边界、调用链、地址 | `7abbdbe9c5879b260148b5ae70bc5fa0ab00906661a346556862f6882061d4f3` |
+| [samples/PDFExpert_7.25.8_Premium无弹窗.ipa](samples/PDFExpert_7.25.8_Premium无弹窗.ipa) | 原 App 样本（158,661,322 B），仅作行为对照 | `2e29894acf03cac353818cd848c3aa2c95299d8d46a309971ae549a4c8701a27` |
+
+> 两份 Markdown 已按主人确认更新（PDFX 名称、文字编辑/转换加回、iOS 26+、TTS 不做）；原始附件哈希：`NEW_APP_PLAN.md` = `1346c2a2…`，`REVERSE_ENGINEERING_DEV_DOC.md` = `c90da7fd…`。
+
+## 4. 关键结论（来自逆向文档）
+
+1. 账号系统是独立一层，与 PDF 引擎无耦合，可整体不实现。
+2. 原 App 付费判定是「多源 OR」，服务端校验只是其中一源。
+3. 新 App 不链接 StoreKit，不做付费墙/收据/恢复购买。
+4. 原 App 的 `RD2OnlineServerConfiguratorWebDAV` 是 WebDAV 唯一参考实现。
+5. 新 App 用自己的 Bundle ID 与 App Group，不依赖旧容器。
+
+## 5. 技术选型
+
+| 模块 | 方案 |
+|---|---|
+| 语言/UI | Swift 6 + SwiftUI（**iOS 26+**），复杂页 UIKit 桥接 |
+| PDF 渲染/阅读 | PDFKit |
+| PDF 文字编辑 | 真文本对象编辑（改字 + 重排）；PDFium / MuPDF 或自研排版引擎 |
+| PDF → Word/Excel | 本地文本层提取（PDFKit/PDFium）+ Vision OCR 兜底，生成 docx/xlsx |
+| 注释/表单 | PDFKit PDFAnnotation / PDFPage |
+| OCR / 扫描 | Vision `VNRecognizeTextRequest` / VisionKit `VNDocumentCameraViewController` |
+| 网络存储 | 自研 `WebDAVClient`（URLSession + XMLParser，PROPFIND 207） |
+| 加密 | PDFKit 原生密码；Keychain 存 WebDAV 凭据 |
+| 依赖管理 | Swift Package Manager |
+| 工程 | XcodeGen（`project.yml`） |
+
+## 6. 里程碑
+
+| 阶段 | 内容 |
+|---|---|
+| M0 | 工程骨架：SwiftUI App、文件导入、本地列表 |
+| M1 | PDF 阅读器：翻页/缩放/目录/搜索/书签 |
+| M2 | 注释：高亮/下划线/文字/手写/签名 |
+| M3 | 页面管理：旋转/删除/插入/提取/合并/拆分/重排 |
+| M4 | 导出/分享/打印；加密与密码 |
+| M5 | 扫描 + OCR |
+| M6 | 打磨：最近文件、设置、无障碍、本地化 |
+| M7 | WebDAV：服务器配置、目录浏览、下载/打开、上传/覆盖、删除/重命名/新建文件夹 |
+| M8 | 真文本对象编辑：修改原文文字、字体/字号、重排 |
+| M9 | PDF → Word/Excel：本地文本提取 + OCR 兜底，生成 docx/xlsx |
+
+## 7. 下一步（待执行）
+
+按路线 B 生成 M0 骨架：
+- `project.yml`（XcodeGen）
+- `PDFXApp.swift`（SwiftUI 入口）
+- `LibraryView.swift`（本地文件列表）
+- `PDFViewerView.swift`（PDFKit 包装）
+- `SettingsView.swift`（无账号、无内购，仅本地选项 + WebDAV 入口）
+- `WebDAVAccountsView.swift`（WebDAV 配置占位）
+
+生成后：`xcodegen && open *.xcodeproj`。
+
+## 8. 目录约定
+
+```
+/Volumes/T7/dsh/DevSoft-workspace/pdfx/
+├── HANDOFF.md
+├── NEW_APP_PLAN.md
+├── REVERSE_ENGINEERING_DEV_DOC.md
+└── samples/
+    └── PDFExpert_7.25.8_Premium无弹窗.ipa
+```
+
+> 备注：原会话中的文档路径在 Windows 机器（`C:\Users\...\pdfexpert\`）；本目录是当前 Mac 工作区内的同步副本，并已按主人确认更新为 **PDFX** 名称与 v1 边界（加回文字编辑与转换、iOS 26+、TTS 不做）。

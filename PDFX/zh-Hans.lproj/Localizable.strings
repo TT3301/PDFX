@@ -1,0 +1,16 @@
+"Library" = "文库";
+"No PDFs Yet" = "还没有 PDF";
+"Tap + to import a PDF from Files." = "点 + 从「文件」导入 PDF。";
+"Import" = "导入";
+"Settings" = "设置";
+"Import Failed" = "导入失败";
+"OK" = "好";
+"Storage" = "存储";
+"WebDAV Servers" = "WebDAV 服务器";
+"About" = "关于";
+"Version" = "版本";
+"Done" = "完成";
+"PDFX keeps documents on this device. No account, no subscription, no third-party cloud." = "PDFX 把文档保存在本机。无账号、无订阅、无第三方云盘。";
+"WebDAV" = "WebDAV";
+"Server configuration arrives in M7." = "服务器配置将在 M7 提供。";
+"Only PDF files can be imported." = "只能导入 PDF 文件。";
