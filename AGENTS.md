@@ -26,23 +26,22 @@ PDFX 是一个本地优先的 iOS PDF 阅读/编辑 App：**无官方账号、�
 - 阅读：翻页、缩放、目录/书签、搜索、夜间模式
 - 注释：高亮、下划线、删除线、批注、手写、形状、文字框、签名
 - 页面管理：插入/删除/旋转/提取/合并/拆分/重排
-- **文字编辑：真文本对象编辑（修改原有文字并重排，不是覆盖式）**
-- **转换：PDF → Word / Excel（本地文本层提取 + Vision OCR 兜底，生成 docx/xlsx）**
+- **完整本地编辑**：文字（真文本对象改字/字号/重排，非覆盖式）、图片（替换/插入/删除/移动/缩放/旋转）、链接（URL/页内跳转增删改）、水印（文字/图片，位置/透明度/旋转/平铺）、涂黑（Redaction，真正移除底层文本与图片内容，非白块遮挡）
+- **转换：PDF → Word / Excel（纯本地文本层提取 + Vision OCR 兜底，生成 docx/xlsx）**
 - 导出：PDF / 图片 / 文本；打印、分享
 - 扫描：VisionKit + Vision OCR
 - 表单：PDF 表单填写
 - 安全：密码打开/加密
 - 网络存储：**仅 WebDAV**（`PROPFIND`/`GET`/`PUT`/`DELETE`/`MKCOL`/`MOVE`/`COPY`；Basic / Digest；凭据只存本机 Keychain；默认 HTTPS；自签证书默认拒绝、需用户显式信任）
 
-明确不做：
-- Readdle 个人/企业账号、Apple/Google 登录、Middleman 认证
-- 订阅服务端校验、内购（StoreKit / StoreKit 2）、收据、恢复购买
-- 营销、推送、VPP、统计上报（含 Firebase / AppsFlyer / Amplitude 等）
-- 所有第三方云盘：Google Drive、Dropbox、OneDrive、SharePoint、Box、FTP/FTPS、SFTP、SMB/CIFS
-- iCloud Drive 专属集成（仅保留系统 Files 的本地文件访问）
-- 自动同步、后台同步、冲突合并、离线队列
-- **TTS 朗读（v1 不做）**
-- PDF 文字编辑/转换之外的 PDF 内容重排类高级编辑（按需单独立项）
+明确不做（7 类裁剪清单，2026-12-21 最终确认）：
+1. 账号与登录：Readdle 个人/企业账号、Apple/Google 登录、Middleman 认证、登录引导与云端状态同步
+2. 付费、订阅与营销：内购（StoreKit / StoreKit 2）、付费墙、试用/优惠券/回捞营销、收据与订阅服务端校验、恢复购买、评分弹窗、推广与营销推送、VPP
+3. 第三方云盘与非 WebDAV 协议：Google Drive、Dropbox、OneDrive、SharePoint、Box、FTP/FTPS、SFTP、SMB/CIFS、专属 iCloud Drive 同步引擎、自动后台同步/冲突合并/离线队列
+4. 统计、埋点与遥测：行为统计、广告归因、营销分析、设备标识采集、远程配置与 A/B 实验（含 Firebase / AppsFlyer / Amplitude 等）
+5. AI 与联网增值：AI Copilot / PDF 对话问答、AI 总结、在线翻译
+6. 无关多媒体与冗余扩展：TTS 语音朗读、内置音视频/YouTube 播放、非 PDF 杂项文档与压缩包管理、桌面小组件与多余系统扩展（仅保留主 App 与系统「打开方式」）
+7. 云端处理与协同：云端文件转换、云端电子签章认证与多人协同审阅
 
 已知限制：文本编辑支持仅替换 / 自动缩小字号 / 自动重排（实验性）；自动重排按原宽度换行并下移同列下方对象，复杂版式可能变形，不是全文排版引擎级别。
 
@@ -122,8 +121,13 @@ PDFX 是一个本地优先的 iOS PDF 阅读/编辑 App：**无官方账号、�
 | M5 | 扫描 + OCR |
 | M6 | 打磨：最近文件、设置、无障碍、本地化 |
 | M7 | WebDAV：服务器配置、目录浏览、下载/打开、上传/覆盖、删除/重命名/新建文件夹/复制/移动 |
-| M8 | 真文本对象编辑：修改原文文字、字体/字号、重排 |
-| M9 | PDF → Word/Excel：本地文本提取 + OCR 兜底，生成 docx/xlsx |
+| M8 | 文字编辑：真文本对象改字、字号、重排 |
+| M9 | 图片编辑：替换、插入、删除、移动、缩放、旋转图片对象 |
+| M10 | 链接编辑：新增、修改、删除 URL 与页内跳转链接 |
+| M11 | 水印：文字/图片水印，位置、透明度、旋转、平铺 |
+| M12 | 涂黑（Redaction）：真正移除底层文本/图像内容 |
+| M13 | 纯本地 PDF→Word/Excel：文本层提取 + OCR 兜底，生成 docx/xlsx |
+| M14 | 打磨与回归：本地化、无障碍、性能、完整回归测试 |
 
 ## 7. 参考资料
 
